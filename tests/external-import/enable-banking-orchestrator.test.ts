@@ -219,7 +219,8 @@ describe("sync", () => {
       pages: { "ext-1": [[bankTx("a", "1")]], "ext-2": [[bankTx("b", "2")]] },
     });
     const result = await sync(deps, { choices: { "ext-1": { mode: "existing", accountId: 7 } } });
-    expect(result.unmapped).toEqual(["ext-2"]);
+    expect(result.unmapped.map((u) => u.externalId)).toEqual(["ext-2"]);
+    expect(result.unmapped[0].label).toMatch(/account 2$/);
     expect(led.staged.map((s) => s.accountId)).toEqual([7]);
   });
 

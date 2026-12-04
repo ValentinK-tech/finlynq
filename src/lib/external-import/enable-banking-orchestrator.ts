@@ -233,7 +233,9 @@ export interface EnableBankingSyncResult {
     pendingCount: number;
   }>;
   /** Bank accounts with no mapping and no choice yet. The user picks one in the UI. */
-  unmapped: string[];
+  unmapped: Array<{ externalId: string; label: string }>;
+  /** The user's Finlynq accounts, so the UI can offer a link for each unmapped bank account. */
+  existingAccounts: Array<{ id: number; name: string; currency: string }>;
   /** Per-account problems. Counts and generic text only, no bank or account names. */
   errors: string[];
 }
@@ -255,7 +257,7 @@ export async function sync(
   const choices = opts.choices ?? {};
   const ledgerAccounts = await deps.ledger.listAccounts();
   const byId = new Map(ledgerAccounts.map((a) => [a.id, a]));
-  const result: EnableBankingSyncResult = { staged: [], unmapped: [], errors: [] };
+  const result: EnableBankingSyncResult = { staged: [], unmapped: [], existingAccounts: [], errors: [] };
   let mappingChanged = false;
 
   for (const [index, externalId] of session.accounts.entries()) {
@@ -273,7 +275,7 @@ export async function sync(
         }
       }
       if (!target) {
-        result.unmapped.push(externalId);
+        result.unmapped.push({ externalId, label: `${session.aspspName} account ${index + 1}` });
         continue;
       }
       if (mapping[externalId] !== target.id) {
@@ -331,6 +333,7 @@ export async function sync(
 
   if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
   await deps.vault.put(CONNECTOR_SESSION, { ...session, lastSyncAt: new Date(now).toISOString() });
+  result.existingAccounts = ledgerAccounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency }));
   return result;
 }
 

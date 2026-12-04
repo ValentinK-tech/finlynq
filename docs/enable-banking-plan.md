@@ -51,15 +51,15 @@ Sources: Enable Banking's [homepage](https://enablebanking.com/), [terms](https:
 ## UI (built)
 
 - `src/components/enable-banking-card.tsx`, rendered on `/settings/bank-feeds` below the SimpleFIN card. Country and bank pickers (`GET .../banks?country=`), "Connect bank" (`POST .../consent`, then the browser goes to the bank), "Sync now", a reconnect notice when `needsReconnect` is set, a result summary, and Disconnect.
-- Account mapping in the UI is create-only. Accounts with no mapping are listed as a count, and "Create and import" sends `create` for each. Linking an unmapped bank account to an existing Finlynq account is not in the UI yet; the sync route already accepts `{ mode: "existing", accountId }`.
+- Unmapped bank accounts are listed by label ("<bank> account <n>"), each with a choice: create a new Finlynq account (the default) or link to an existing one. "Import linked accounts" sends the choices to the sync route. The sync result includes `existingAccounts` for the picker.
 - Tests: `tests/components/enable-banking-card.test.tsx` (4 tests).
 
 ## Remaining work
 
 1. **Sandbox check:** create an application in the control panel and run the consent flow against the Mock ASPSP. Confirm the session `accounts` shape (the client assumes ids), the `/auth` response, and the consent-expired error code.
-2. **Link existing accounts in the UI:** a per-account picker for unmapped bank accounts (the API already supports it).
+2. **Sandbox (blocked on a valid consent code):** the consent-to-session exchange returns `WRONG_AUTHORIZATION_CODE` in the sandbox. Enable Banking support is the next step (see the conversation log for the details to send).
 3. **Pending charges:** the snapshot table `simplefin_pending_transactions` is SimpleFIN-named. Decide between a `provider` column and a sibling table before showing Enable Banking pending rows.
-4. **Docs:** `docs/import-connectors.md`, `CHANGELOG.md`, and `public/privacy.html`. Bank data passes through Enable Banking when this connector is used.
+4. **Docs:** `CHANGELOG.md` is done. Still open: `docs/import-connectors.md`, and the privacy policy (`src/app/privacy/page.tsx`). The policy needs Enable Banking named as a sub-processor (Sections 1, 3 and 5) before a European bank is connected on the managed cloud. It was left out of this work on purpose.
 5. **DB-backed test:** the default ledger (`createDefaultLedger`) is not yet covered by a database test. Add one against `finlynq_test`.
 6. **Security review:** the `security-reviewer` lane should review the callback, the `state` handling, and the key-loading path before merge.
 

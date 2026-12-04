@@ -51,9 +51,13 @@ interface EbSyncResult {
     duplicateCount: number;
     pendingCount: number;
   }>;
-  unmapped: string[];
+  unmapped: Array<{ externalId: string; label: string }>;
+  existingAccounts: Array<{ id: number; name: string; currency: string }>;
   errors: string[];
 }
+
+/** Value of the per-account selector meaning "create a new Finlynq account". */
+const CREATE_NEW = "create";
 
 type CallbackResult = "connected" | "cancelled" | "error" | "locked";
 
@@ -99,6 +103,8 @@ export function EnableBankingCard() {
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [syncResult, setSyncResult] = useState<EbSyncResult | null>(null);
+  /** Per unmapped bank account: CREATE_NEW or the id of an existing Finlynq account. */
+  const [links, setLinks] = useState<Record<string, string>>({});
 
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -201,7 +207,7 @@ export function EnableBankingCard() {
     }
   }
 
-  async function runSync(choices?: Record<string, { mode: "create" }>) {
+  async function runSync(choices?: Record<string, { mode: "create" } | { mode: "existing"; accountId: number }>) {
     setSyncing(true);
     setSyncError("");
     setSyncResult(null);
@@ -218,7 +224,10 @@ export function EnableBankingCard() {
         return;
       }
       const body = await res.json();
-      setSyncResult(body.data as EbSyncResult);
+      const data = body.data as EbSyncResult;
+      setSyncResult(data);
+      // Default each new account to "create", as before, so nothing is linked by surprise.
+      setLinks(Object.fromEntries(data.unmapped.map((u) => [u.externalId, CREATE_NEW])));
       await load();
     } catch {
       setSyncError("Sync failed");
@@ -354,23 +363,55 @@ export function EnableBankingCard() {
                     : ""}
                 </p>
                 {syncResult.unmapped.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="text-muted-foreground">
-                      {syncResult.unmapped.length} bank account{syncResult.unmapped.length === 1 ? " is" : "s are"} new
-                      to Finlynq and not imported yet.
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={syncing}
-                      onClick={() =>
-                        runSync(
-                          Object.fromEntries(syncResult.unmapped.map((id) => [id, { mode: "create" as const }])),
-                        )
-                      }
-                    >
-                      <Link2 className="h-3.5 w-3.5 mr-1" /> Create and import
-                    </Button>
+                  <div className="space-y-2 pt-1">
+                    <p className="text-sm text-muted-foreground">
+                      {syncResult.unmapped.length === 1
+                        ? "A bank account is not linked to Finlynq yet. Choose where its transactions go."
+                        : `${syncResult.unmapped.length} bank accounts are not linked to Finlynq yet. Choose where each one goes.`}
+                    </p>
+                    {syncResult.unmapped.map((u) => (
+                      <div key={u.externalId} className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium">{u.label}</span>
+                        <select
+                          aria-label={`Link ${u.label}`}
+                          value={links[u.externalId] ?? CREATE_NEW}
+                          disabled={syncing}
+                          onChange={(e) => setLinks((prev) => ({ ...prev, [u.externalId]: e.target.value }))}
+                          className="h-8 max-w-[60%] rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                        >
+                          <option value={CREATE_NEW}>Create a new account</option>
+                          {syncResult.existingAccounts.map((a) => (
+                            <option key={a.id} value={String(a.id)}>
+                              Link to {a.name} ({a.currency})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                    <div className="flex justify-end">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={syncing}
+                        onClick={() =>
+                          runSync(
+                            Object.fromEntries(
+                              syncResult.unmapped.map((u) => {
+                                const value = links[u.externalId] ?? CREATE_NEW;
+                                return [
+                                  u.externalId,
+                                  value === CREATE_NEW
+                                    ? { mode: "create" as const }
+                                    : { mode: "existing" as const, accountId: Number(value) },
+                                ];
+                              }),
+                            ),
+                          )
+                        }
+                      >
+                        <Link2 className="h-3.5 w-3.5 mr-1" /> Import linked accounts
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {syncResult.errors.length > 0 && (

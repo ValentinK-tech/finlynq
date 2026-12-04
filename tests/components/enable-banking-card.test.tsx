@@ -93,25 +93,48 @@ describe("Enable Banking card", () => {
       status: { connected: true, needsReconnect: false, aspspName: "Nordea", accountCount: 1 },
       sync: {
         staged: [{ accountName: "Nordea 1", newCount: 3, duplicateCount: 0, pendingCount: 1 }],
-        unmapped: ["acc-2"],
+        unmapped: [{ externalId: "acc-2", label: "Nordea account 2" }],
+        existingAccounts: [{ id: 7, name: "Savings", currency: "EUR" }],
         errors: [],
       },
     });
     render(<EnableBankingCard />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
-    const create = await screen.findByRole("button", { name: /Create and import/ });
+    const importButton = await screen.findByRole("button", { name: /Import linked accounts/ });
 
     // The first sync sends no choices, so nothing is created.
     const firstSync = calls.find((c) => c.url === `${BASE}/sync`);
     expect(firstSync?.body).toEqual({});
 
-    fireEvent.click(create);
+    fireEvent.click(importButton);
     await waitFor(() =>
       expect(calls.filter((c) => c.url === `${BASE}/sync`).length).toBe(2),
     );
     const second = calls.filter((c) => c.url === `${BASE}/sync`)[1];
     expect(second.body).toEqual({ choices: { "acc-2": { mode: "create" } } });
+  });
+
+  it("links an unmapped bank account to an existing Finlynq account when the user picks one", async () => {
+    const calls = mockFetch({
+      status: { connected: true, needsReconnect: false, aspspName: "Nordea", accountCount: 1 },
+      sync: {
+        staged: [],
+        unmapped: [{ externalId: "acc-2", label: "Nordea account 2" }],
+        existingAccounts: [{ id: 7, name: "Savings", currency: "EUR" }],
+        errors: [],
+      },
+    });
+    render(<EnableBankingCard />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
+    const select = (await screen.findByLabelText("Link Nordea account 2")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: /Import linked accounts/ }));
+
+    await waitFor(() => expect(calls.filter((c) => c.url === `${BASE}/sync`).length).toBe(2));
+    const second = calls.filter((c) => c.url === `${BASE}/sync`)[1];
+    expect(second.body).toEqual({ choices: { "acc-2": { mode: "existing", accountId: 7 } } });
   });
 
   it("reports the result of a bank redirect and clears it from the address bar", async () => {
