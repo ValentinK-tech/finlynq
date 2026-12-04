@@ -22,6 +22,8 @@
     "indexnow": "npx tsx scripts/indexnow-submit.ts",
     "audit:invariants": "npx tsx scripts/audit-invariants.ts",
     "lint:tool-descriptions": "npx tsx scripts/lint-tool-descriptions.ts",
+    "check": "tsc --noEmit && npm run lint && npm run audit:invariants && npm run lint:tool-descriptions && npm run test:agent-hooks",
+    "test:agent-hooks": "vitest run tests/agent-hooks",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
