@@ -12,7 +12,8 @@
     "./ibkr": "./src/ibkr/index.ts",
     "./moneypro": "./src/moneypro/index.ts",
     "./generic-csv": "./src/generic-csv/index.ts",
-    "./simplefin": "./src/simplefin/index.ts"
+    "./simplefin": "./src/simplefin/index.ts",
+    "./enable-banking": "./src/enable-banking/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
