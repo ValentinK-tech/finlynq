@@ -33,19 +33,36 @@ Sources: Enable Banking's [homepage](https://enablebanking.com/), [terms](https:
 - `packages/import-connectors/src/enable-banking/index.ts`, plus the `./enable-banking` subpath and the `enableBanking` export.
 - Tests: `client.test.ts` (JWT verified with a generated RSA key, request shapes, pagination, error mapping) and `transform.test.ts`. 10 tests, all passing; typecheck clean.
 
+## Built: orchestrator and routes
+
+- `src/lib/external-import/enable-banking-orchestrator.ts`:
+  - `startConsent` stores a random 256-bit `state` (encrypted under the user's DEK, 10-minute window) and returns the bank URL.
+  - `completeConsent` removes the pending state before checking it (constant-time compare), so a replayed callback cannot complete twice. It then exchanges the code for a session and stores the session encrypted.
+  - `sync` maps each bank account to a Finlynq account (saved mapping, then the user's choice, or create), reads transactions from 90 days back on the first sync and from 5 days before the last sync later, and stages booked rows with the shared `writeStagedImport` and `advanceStagedImportByMode` path (`source: 'connector'`, `fileFormatOverride: 'enable-banking'`, fuzzy dedup window 3 days).
+  - Pending rows (PDNG, HOLD) are counted but not imported, as with SimpleFIN.
+  - A 401/403/404 from the bank marks the connection `needsReconnect` and stops the sync with a clear message. Other per-account failures are isolated and reported generically.
+  - Dependencies (storage, API client, ledger) are injected. `createDefaultDeps` wires the real ones.
+- Routes under `src/app/api/settings/bank-feeds/enable-banking/`:
+  - `consent` (POST, returns the bank URL), `sync` (POST), `status` (GET), and `disconnect` (DELETE) use `apiHandler({ auth: "encryption" })`.
+  - `callback` (GET) is a browser redirect. It is on the audit's exempt list with a reason, and it returns to `/settings/bank-feeds?enable-banking=…` with a short result code.
+- `.env.example` documents `EB_APPLICATION_ID` and `EB_PRIVATE_KEY_PATH`.
+- Tests: `tests/external-import/enable-banking-orchestrator.test.ts` (consent state, replay, expiry, mapping, create, isolation, reconnect, disconnect). Together with the connector tests, 49 tests pass in that directory. `npm run check` passes.
+
+## UI (built)
+
+- `src/components/enable-banking-card.tsx`, rendered on `/settings/bank-feeds` below the SimpleFIN card. Country and bank pickers (`GET .../banks?country=`), "Connect bank" (`POST .../consent`, then the browser goes to the bank), "Sync now", a reconnect notice when `needsReconnect` is set, a result summary, and Disconnect.
+- Account mapping in the UI is create-only. Accounts with no mapping are listed as a count, and "Create and import" sends `create` for each. Linking an unmapped bank account to an existing Finlynq account is not in the UI yet; the sync route already accepts `{ mode: "existing", accountId }`.
+- Tests: `tests/components/enable-banking-card.test.tsx` (4 tests).
+
 ## Remaining work
 
-1. **Sandbox spike:** create an application in the Enable Banking control panel, call the Mock ASPSP, and confirm the session `accounts` shape and the consent response.
-2. **Orchestrator** (`src/lib/external-import/enable-banking-orchestrator.ts`): start consent with a random `state` stored server-side and checked on the callback (CSRF). Store the session id under the user's DEK, in a credential slot like `connector:enable-banking`. Map each bank account to a Finlynq account, reusing the SimpleFIN account-mapping flow. Stage rows through the existing `writeStagedImport` pipeline.
-3. **Routes:** `POST /api/settings/bank-feeds/enable-banking/start` (returns the bank URL), `GET .../callback` (validates `state`, exchanges `code`, redirects to settings), `POST .../sync`, `GET .../status`, `DELETE .../disconnect`. Use `apiHandler` with `requireEncryption`, and add the new routes to the api-handler baseline only if they can't use it.
-4. **Expiry handling:** when a session reports expired or revoked, show "Re-connect your bank" in the UI. Do not retry silently.
-5. **UI:** a bank picker (`GET /aspsps?country=`) on the bank-feeds settings page, next to SimpleFIN.
-6. **Pending charges:** the snapshot table `simplefin_pending_transactions` is SimpleFIN-named. Either add a `provider` column or create a sibling table. Decide before writing the orchestrator.
-7. **Configuration:** `EB_APPLICATION_ID` and `EB_PRIVATE_KEY_PATH` (or `EB_PRIVATE_KEY`) in `.env.example`. The key is an operator secret: it must never reach the client, logs or the database. The per-user session id is stored encrypted.
-8. **Docs:** `docs/import-connectors.md`, `CHANGELOG.md`, and a note in the privacy policy that bank data passes through Enable Banking when this connector is used.
-9. **Security review:** the `security-reviewer` lane must review the callback, `state` handling, and the key-loading path before merge.
+1. **Sandbox check:** create an application in the control panel and run the consent flow against the Mock ASPSP. Confirm the session `accounts` shape (the client assumes ids), the `/auth` response, and the consent-expired error code.
+2. **Link existing accounts in the UI:** a per-account picker for unmapped bank accounts (the API already supports it).
+3. **Pending charges:** the snapshot table `simplefin_pending_transactions` is SimpleFIN-named. Decide between a `provider` column and a sibling table before showing Enable Banking pending rows.
+4. **Docs:** `docs/import-connectors.md`, `CHANGELOG.md`, and `public/privacy.html`. Bank data passes through Enable Banking when this connector is used.
+5. **DB-backed test:** the default ledger (`createDefaultLedger`) is not yet covered by a database test. Add one against `finlynq_test`.
+6. **Security review:** the `security-reviewer` lane should review the callback, the `state` handling, and the key-loading path before merge.
 
 ## Open decisions
 
 - Keep SimpleFIN and Enable Banking side by side (planned), or migrate SimpleFIN users later.
-- Whether the pending-charges table is generalized now or after the orchestrator lands.

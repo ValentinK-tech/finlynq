@@ -24,6 +24,7 @@ import { parseSaveError } from "@/lib/save-error";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/currency";
 import { fetchPendingCharges, PendingChargesList, type PendingCharge } from "@/components/pending-charges";
+import { EnableBankingCard } from "@/components/enable-banking-card";
 import { Landmark, Loader2, RefreshCw, CheckCircle2, ExternalLink, Link2, Plus, Clock, AlertTriangle } from "lucide-react";
 
 /** Mirrors SimplefinSyncStatus (src/lib/external-import/simplefin-sync-status.ts). */
@@ -581,6 +582,9 @@ export default function BankFeedsSettingsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* ── European banks via Enable Banking (independent of SimpleFIN) ── */}
+      <EnableBankingCard />
 
       {/* ── Pending charges (holds / not-yet-posted) ── */}
       {status?.connected && (
