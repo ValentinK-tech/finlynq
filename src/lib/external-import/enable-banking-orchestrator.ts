@@ -32,6 +32,8 @@ import {
 export const CONNECTOR_SESSION = "enable-banking";
 export const CONNECTOR_CONSENT = "enable-banking-consent";
 export const CONNECTOR_ACCOUNT_MAP = "enable-banking-accounts";
+/** Per bank account: when it last synced successfully (ISO time). Missing = not synced yet. */
+export const CONNECTOR_WINDOWS = "enable-banking-windows";
 
 /** A consent must be completed within this window. */
 export const CONSENT_TTL_MS = 10 * 60 * 1000;
@@ -222,6 +224,7 @@ export async function getStatus(deps: EnableBankingDeps): Promise<EnableBankingS
 export async function disconnect(deps: EnableBankingDeps): Promise<void> {
   await deps.vault.del(CONNECTOR_SESSION);
   await deps.vault.del(CONNECTOR_ACCOUNT_MAP);
+  await deps.vault.del(CONNECTOR_WINDOWS);
   await deps.vault.del(CONNECTOR_CONSENT);
 }
 
@@ -252,15 +255,12 @@ export async function sync(
   if (!session) throw new EnableBankingFlowError("Connect a bank first.");
 
   const now = deps.now?.() ?? Date.now();
-  // A full-history sync asks the bank for 90 days, whatever the saved window is.
-  // The window never reaches back further than FIRST_SYNC_DAYS. The window also holds while an
-  // account is unmapped, so without this cap a stale lastSyncAt would let the range grow forever.
+  // Each bank account keeps its own window: the time of its last successful sync. An account
+  // with no window yet (never synced, or just linked) asks for FIRST_SYNC_DAYS. A full-history
+  // sync asks for that too. No window reaches back further than FIRST_SYNC_DAYS.
   const firstSyncFrom = now - FIRST_SYNC_DAYS * DAY_MS;
-  const dateFrom = isoDate(
-    session.lastSyncAt && !opts.fullHistory
-      ? Math.max(Date.parse(session.lastSyncAt) - OVERLAP_DAYS * DAY_MS, firstSyncFrom)
-      : firstSyncFrom,
-  );
+  const windows = (await deps.vault.get<Record<string, string>>(CONNECTOR_WINDOWS)) ?? {};
+  let windowsChanged = false;
   const mapping = (await deps.vault.get<Record<string, number>>(CONNECTOR_ACCOUNT_MAP)) ?? {};
   const choices = opts.choices ?? {};
   const ledgerAccounts = await deps.ledger.listAccounts();
@@ -295,6 +295,12 @@ export async function sync(
         mappingChanged = true;
       }
 
+      const since = windows[externalId];
+      const dateFrom = isoDate(
+        since && !opts.fullHistory
+          ? Math.max(Date.parse(since) - OVERLAP_DAYS * DAY_MS, firstSyncFrom)
+          : firstSyncFrom,
+      );
       const txs: enableBanking.EnableBankingTransaction[] = [];
       for await (const page of deps.api.iterateTransactions(externalId, { dateFrom })) {
         txs.push(...page);
@@ -316,6 +322,8 @@ export async function sync(
           duplicateCount: 0,
           pendingCount: transformed.pending.length,
         });
+        windows[externalId] = new Date(now).toISOString();
+        windowsChanged = true;
         continue;
       }
       const staged = await deps.ledger.stage({
@@ -332,11 +340,14 @@ export async function sync(
         ...staged,
         pendingCount: transformed.pending.length,
       });
+      windows[externalId] = new Date(now).toISOString();
+      windowsChanged = true;
     } catch (err) {
       if (isReconnectError(err)) {
         // Keep the mapping of accounts created or linked earlier in this run, or the
         // next sync after reconnecting offers to create them again.
         if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
+        if (windowsChanged) await deps.vault.put(CONNECTOR_WINDOWS, windows);
         await deps.vault.put(CONNECTOR_SESSION, { ...session, needsReconnect: true });
         throw new EnableBankingFlowError(
           "Your bank connection has expired. Connect the bank again.",
@@ -351,10 +362,10 @@ export async function sync(
   }
 
   if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
-  // Advance the window only when every account synced. After a failed sync the next
-  // sync starts from the same window, so the failed account's history is not skipped.
-  // An account still unmapped has not been fetched at all, so it holds the window too.
-  if (result.errors.length === 0 && result.unmapped.length === 0) {
+  if (windowsChanged) await deps.vault.put(CONNECTOR_WINDOWS, windows);
+  // The connection's last sync time is for display only: it is set when no account failed.
+  // Each account's own window (above) decides what the next sync asks for.
+  if (result.errors.length === 0) {
     await deps.vault.put(CONNECTOR_SESSION, { ...session, lastSyncAt: new Date(now).toISOString() });
   }
   result.existingAccounts = ledgerAccounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency }));
