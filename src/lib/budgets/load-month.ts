@@ -87,6 +87,7 @@ export async function loadBudgetContext(
         nameCt: schema.categories.nameCt,
         group: schema.categories.group,
         type: schema.categories.type,
+        countsInTotals: schema.categories.countsInTotals,
       })
       .from(schema.categories)
       .where(and(eq(schema.categories.userId, userId), inArray(schema.categories.type, ["E", "I"])))
@@ -131,6 +132,7 @@ export async function loadBudgetContext(
       group: c.group ?? "",
       type: c.type === "I" ? "I" : "E",
       excluded: !!s?.excluded,
+      countsInTotals: c.countsInTotals,
       rollover: c.type === "E" && !!s?.rollover,
       rolloverNegative: (s?.rolloverNegative as RolloverNegative) ?? "carry",
     };

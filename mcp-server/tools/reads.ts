@@ -418,8 +418,9 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       months: z.number().optional().describe("DEPRECATED (issue #210) — alias for priorMonths."),
       reportingCurrency: z.string().optional().describe("ISO code; defaults to user's display currency."),
       detail: z.boolean().optional().describe("Include the full per-(period,category) cell rows. Default false — the rollup totals are returned without them."),
+      account_group: z.string().optional().describe("Account group name (e.g. 'Personal' or 'Shared'): only that group's accounts count, and household contributions show in full. Omit for household totals."),
     },
-    async ({ period, priorMonths, months, reportingCurrency, detail }) => {
+    async ({ period, priorMonths, months, reportingCurrency, detail, account_group }) => {
       const reporting = await resolveReportingCurrency(db, userId, reportingCurrency);
       if (months !== undefined && priorMonths === undefined) {
 
@@ -441,13 +442,20 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       // Stream D Phase 4: c.name dropped — read c.name_ct only and decrypt
       // post-query. GROUP BY c.id + c.name_ct keeps encrypted-only rows
       // distinct without depending on the dropped column.
+      if (account_group) {
+        const known = await q(db, sql`SELECT 1 FROM accounts WHERE user_id = ${userId} AND "group" = ${account_group} LIMIT 1`);
+        if (!known.length) return err(`No account group "${account_group}". Use the exact group name, e.g. "Personal" or "Shared".`);
+      }
       const rawRows = await q(db, sql`
         SELECT ${truncExpr} AS period, c.id AS category_id,
                c.name_ct AS category_ct,
                c."group" AS category_group, SUM(t.amount) AS total
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.user_id = ${userId} AND t.date >= ${startDate} AND c.type = 'E'
+          AND (c.counts_in_totals OR ${account_group ?? null}::text IS NOT NULL)
+          AND (${account_group ?? null}::text IS NULL OR a."group" = ${account_group ?? null})
         GROUP BY ${truncExpr}, c.id, c.name_ct, c."group"
         ORDER BY period, total
       `);
@@ -523,20 +531,28 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       end_date: ymdDate.describe("End date (YYYY-MM-DD)"),
       reportingCurrency: z.string().optional().describe("ISO code; defaults to user's display currency."),
       attribute_id: z.number().int().positive().optional().describe("A category attribute id (get_category_attributes): also return the totals rolled up that attribute's tree as `byAttribute` (categories the user hid from it are left out)"),
+      account_group: z.string().optional().describe("Account group name (e.g. 'Personal' or 'Shared'): only that group's accounts count, and household contributions show in full. Omit for household totals. Unrealized P&L stays household-wide."),
     },
-    async ({ start_date, end_date, reportingCurrency, attribute_id }) => {
+    async ({ start_date, end_date, reportingCurrency, attribute_id, account_group }) => {
       const reporting = await resolveReportingCurrency(db, userId, reportingCurrency);
       // Stream D Phase 4: c.name dropped — read c.name_ct only.
+      if (account_group) {
+        const known = await q(db, sql`SELECT 1 FROM accounts WHERE user_id = ${userId} AND "group" = ${account_group} LIMIT 1`);
+        if (!known.length) return err(`No account group "${account_group}". Use the exact group name, e.g. "Personal" or "Shared".`);
+      }
       const rawRows = await q(db, sql`
         SELECT c.id AS category_id, c.type AS category_type, c."group" AS category_group,
                c.name_ct AS category_ct,
                SUM(t.amount) AS total, COUNT(*) AS count
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.user_id = ${userId}
           AND t.date >= ${start_date}
           AND t.date <= ${end_date}
           AND c.type IN ('I','E')
+          AND (c.counts_in_totals OR ${account_group ?? null}::text IS NOT NULL)
+          AND (${account_group ?? null}::text IS NULL OR a."group" = ${account_group ?? null})
         GROUP BY c.id, c.type, c."group", c.name_ct
         ORDER BY c.type, c."group"
       `);
@@ -849,7 +865,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
   // ── get_categories ─────────────────────────────────────────────────────────
   server.tool("get_categories", "List all available transaction categories", {}, async () => {
     const raw = await q(db, sql`
-      SELECT id, name_ct, type, "group"
+      SELECT id, name_ct, type, "group", counts_in_totals
       FROM categories
       WHERE user_id = ${userId}
       ORDER BY type, "group"
@@ -1024,7 +1040,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON a.id = t.account_id
-        WHERE t.user_id = ${userId} AND t.date >= ${startDate} AND c.type = 'E'
+        WHERE t.user_id = ${userId} AND t.date >= ${startDate} AND c.type = 'E' AND c.counts_in_totals
         GROUP BY TO_CHAR(t.date::date, 'YYYY-MM'), c.id, c.name_ct, COALESCE(t.currency, a.currency)
         ORDER BY month
       `) as { month: string; cat_id: number; category_ct: string | null; currency: string | null; total: number }[];
@@ -1199,7 +1215,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON a.id = t.account_id
-        WHERE t.user_id = ${userId} AND c.type = 'E' AND t.date >= ${ws} AND t.date <= ${we}
+        WHERE t.user_id = ${userId} AND c.type = 'E' AND c.counts_in_totals AND t.date >= ${ws} AND t.date <= ${we}
         GROUP BY c.id, c.name_ct, COALESCE(t.currency, a.currency)
         ORDER BY total DESC
       `) as { cat_id: number; name_ct: string | null; currency: string | null; total: number }[];
@@ -1223,7 +1239,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON a.id = t.account_id
-        WHERE t.user_id = ${userId} AND c.type = 'E' AND t.date >= ${ps} AND t.date <= ${pe}
+        WHERE t.user_id = ${userId} AND c.type = 'E' AND c.counts_in_totals AND t.date >= ${ps} AND t.date <= ${pe}
         GROUP BY COALESCE(t.currency, a.currency)
       `) as { currency: string | null; total: number }[];
       let prevTotal = 0;
@@ -1238,7 +1254,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON a.id = t.account_id
-        WHERE t.user_id = ${userId} AND c.type = 'I' AND t.date >= ${ws} AND t.date <= ${we}
+        WHERE t.user_id = ${userId} AND c.type = 'I' AND c.counts_in_totals AND t.date >= ${ws} AND t.date <= ${we}
         GROUP BY COALESCE(t.currency, a.currency)
       `) as { currency: string | null; total: number }[];
       let income = 0;
@@ -1254,7 +1270,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         FROM transaction_category_flows t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN accounts a ON a.id = t.account_id
-        WHERE t.user_id = ${userId} AND c.type = 'E' AND t.date >= ${ws} AND t.date <= ${we}
+        WHERE t.user_id = ${userId} AND c.type = 'E' AND c.counts_in_totals AND t.date >= ${ws} AND t.date <= ${we}
         ORDER BY ABS(t.amount) DESC LIMIT 5
       `);
       const notable = await Promise.all(notableRaw.map(async (n) => {

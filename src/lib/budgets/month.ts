@@ -17,6 +17,8 @@ export interface MonthCategoryInput {
   group: string;
   type: "E" | "I";
   excluded: boolean;
+  /** False for a household contribution (migration 20261206). Undefined = true. */
+  countsInTotals?: boolean;
   rollover: boolean;
   rolloverNegative: RolloverNegative;
 }

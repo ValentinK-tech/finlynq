@@ -113,6 +113,9 @@ export const categories = pgTable("categories", {
   note: text("note").default(""),
   nameCt: text("name_ct"),
   nameLookup: text("name_lookup"),
+  // False = household contribution: left out of household-wide income and
+  // expense totals, kept in each account's own figures (migration 20261206).
+  countsInTotals: boolean("counts_in_totals").notNull().default(true),
 }, (t) => [
   uniqueIndex("categories_user_name_lookup_uniq").on(t.userId, t.nameLookup),
   index("idx_categories_user_id").on(t.userId),

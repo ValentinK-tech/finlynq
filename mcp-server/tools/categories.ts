@@ -178,8 +178,10 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
     type: "E" | "I" | "R";
     group?: string;
     note?: string;
+    counts_in_totals?: boolean;
   }): Promise<ToolResult> {
     const { name, type, group, note } = args;
+    const countsInTotals = args.counts_in_totals ?? true;
     // Stream D Phase 4 — plaintext name dropped; lookup-only collision check.
     const lookup = dek ? nameLookup(dek, name) : null;
     if (!lookup) return err("Cannot create category without an unlocked DEK (Stream D Phase 4).");
@@ -190,11 +192,33 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
 
     const n = dek ? encryptName(dek, name) : { ct: null, lookup: null };
     const result = await q(db, sql`
-      INSERT INTO categories (user_id, type, "group", note, name_ct, name_lookup)
-      VALUES (${userId}, ${type}, ${group ?? ""}, ${encNote(note)}, ${n.ct}, ${n.lookup})
+      INSERT INTO categories (user_id, type, "group", note, name_ct, name_lookup, counts_in_totals)
+      VALUES (${userId}, ${type}, ${group ?? ""}, ${encNote(note)}, ${n.ct}, ${n.lookup}, ${countsInTotals})
       RETURNING id
     `);
-    return text({ success: true, data: { categoryId: result[0]?.id, message: `Category "${name}" created (${type === "E" ? "expense" : type === "I" ? "income" : "transfer"})` } });
+    return text({ success: true, data: { categoryId: result[0]?.id, message: `Category "${name}" created (${type === "E" ? "expense" : type === "I" ? "income" : "transfer"}${countsInTotals ? "" : ", household contribution: left out of household totals"})` } });
+  }
+
+  // Sets whether a category counts in household-wide income/expense totals.
+  // Per-account figures always include it. Numeric id only (no fuzzy match),
+  // so the write targets exactly the category the caller named.
+  async function opSetCountsInTotals(args: { id: number; counts_in_totals: boolean }): Promise<ToolResult> {
+    const updated = await q(db, sql`
+      UPDATE categories SET counts_in_totals = ${args.counts_in_totals}
+      WHERE id = ${args.id} AND user_id = ${userId} AND type IN ('E', 'I')
+      RETURNING id
+    `);
+    if (!updated.length) return err(`No expense or income category with id ${args.id} for this user. Transfer categories are not flagged.`);
+    return text({
+      success: true,
+      data: {
+        categoryId: args.id,
+        countsInTotals: args.counts_in_totals,
+        message: args.counts_in_totals
+          ? "Category counts in household totals again."
+          : "Category left out of household totals; each account still shows it.",
+      },
+    });
   }
 
   // ── shared: resolve a category id (id fast-path over fuzzy name) ────────────
@@ -625,7 +649,7 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
   registerManageTool(
     server,
     "manage_categories",
-    "Manage transaction categories: `op` selects create / rename / merge / delete. create: a new category (name + type E/I/R). rename: change a category's name (`id`/`name` + `new_name`); a duplicate name is refused. merge: TWO-STEP — call with `source`+`target` and NO `confirmation_token` to preview per-type dependent counts + get a token, then call again with the same source/target + that `confirmation_token` to atomically repoint EVERY dependent (transactions/splits/rules/subscriptions/budgets/loan interest/…) into the target and delete the source; a budget month, line setting or carried-in amount BOTH categories have keeps the target's (the preview lists them under `willFold`). delete: TWO-STEP — preview FK counts + token, then commit; delete refuses while any dependent still references the category (use merge to fold it into another).",
+    "Manage transaction categories: `op` selects create / rename / merge / delete / set_counts_in_totals. create: name + type E/I/R; `counts_in_totals: false` marks a household contribution (left out of household totals). set_counts_in_totals: set that flag by numeric `id`. rename: `id`/`name` + `new_name`; duplicates refused. merge: TWO-STEP — call with `source`+`target` and NO `confirmation_token` to preview per-type dependent counts + get a token, then call again with the same source/target + that `confirmation_token` to repoint every dependent into the target and delete the source; budget months and settings both have keep the target's (listed under `willFold`). delete: TWO-STEP — preview FK counts + token, then commit; refuses while a dependent still references it (use merge).",
     z.discriminatedUnion("op", [
       z.object({
         op: z.literal("create"),
@@ -633,6 +657,12 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
         type: z.enum(["E", "I", "R"]).describe("Type: 'E'=expense, 'I'=income, 'R'=transfer"),
         group: z.string().optional().describe("Group label (e.g. 'Housing', 'Food')"),
         note: z.string().optional(),
+        counts_in_totals: z.boolean().optional().describe("Default true. Pass false for a household contribution (e.g. the personal side of a payment to the shared account): left out of household-wide income and expense totals, still shown in each account."),
+      }),
+      z.object({
+        op: z.literal("set_counts_in_totals"),
+        id: z.number().int().positive().describe("Category FK (categories.id). Exact match only."),
+        counts_in_totals: z.boolean().describe("false = household contribution (left out of household totals); true = counts again."),
       }),
       z.object({
         op: z.literal("rename"),
@@ -655,6 +685,7 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
     ]),
     async (input) => {
       if (input.op === "create") return opCreate(input);
+      if (input.op === "set_counts_in_totals") return opSetCountsInTotals({ id: input.id, counts_in_totals: input.counts_in_totals });
       if (input.op === "rename") return opRename({ id: input.id, name: input.name, new_name: input.new_name });
       if (input.op === "merge") return mergeHandler({ source: input.source, target: input.target, confirmation_token: input.confirmation_token });
       // delete: token present → commit; absent → preview.
