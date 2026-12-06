@@ -16,6 +16,8 @@ import { NextRequest } from "next/server";
 
 export type AdminAuditAction =
   | "role_change"
+  | "connector_config_set"
+  | "connector_config_cleared"
   | "plan_change"
   | "inbox_triaged"
   | "inbox_promoted"

@@ -5,3 +5,4 @@ export * as ibkr from "./ibkr";
 export * as moneypro from "./moneypro";
 export * as genericCsv from "./generic-csv";
 export * as simplefin from "./simplefin";
+export * as enableBanking from "./enable-banking";

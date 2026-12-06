@@ -70,6 +70,10 @@ export const API_HANDLER_EXEMPT_GLOBS: string[] = [
   "src/app/api/settings/change-password/",
   "src/app/api/settings/change-email/",
   "src/app/api/admin/",
+  // Enable Banking consent callback: the bank redirects the browser here, so it
+  // answers with a redirect to /settings, not a JSON envelope. Its state check
+  // is hand-written in the route, so it is not an apiHandler candidate.
+  "src/app/api/settings/bank-feeds/enable-banking/callback/",
 ];
 
 /**
