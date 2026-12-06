@@ -30,7 +30,7 @@ workflow_re='(^|[[:space:]/])gh[[:space:]]+(.*[[:space:]])?(workflow[[:space:]]+
 dispatch_re='/actions/(workflows/[^[:space:]]+/dispatches|(runs|jobs)/[^[:space:]]+/rerun)'
 # gh subcommands and flags that change something; reads (view, list, checks, status) are not in it.
 # Matched on the lowercased command. Flags also match with an attached value (-XPOST, --method=POST, -fbody=x).
-gh_write_re='(^|[[:space:]])(create|merge|edit|comment|close|reopen|review|ready|delete|transfer|pin|unpin|lock|unlock|rename|sync|fork|update-branch|develop|revert|set|upload|add|archive|alias|-x[^[:space:]]*|--method[^[:space:]]*|-f[^[:space:]]*|--field[^[:space:]]*|--raw-field[^[:space:]]*|--input[^[:space:]]*)([[:space:]]|$)'
+gh_write_re='(^|[[:space:]])(create|merge|edit|comment|close|reopen|review|ready|delete|transfer|pin|unpin|lock|unlock|rename|sync|fork|update-branch|develop|revert|set|upload|add|archive|alias|-[a-z]*x[^[:space:]]*|--method[^[:space:]]*|-[a-z]*f[^[:space:]]*|--field[^[:space:]]*|--raw-field[^[:space:]]*|--input[^[:space:]]*)([[:space:]]|$)'
 graphql_mutation_re='api[[:space:]].*graphql.*mutation'
 api_merge_re='(^|[[:space:]/])gh[[:space:]]+(.*[[:space:]])?api[[:space:]].*pulls/[0-9]+/merge'
 # GraphQL merges, checked on the whole command, since the query's braces split it into parts.
@@ -162,11 +162,15 @@ check_gh_write() {
   local -a words
   raw=${1//\\/}
   read -ra words <<<"$raw"
-  # Skip VAR=value prefixes; the command word must then be gh (or a path ending in /gh).
+  # Find the first gh word anywhere in the part (after env, bash -c, a loop, xargs, ...), compared
+  # case-insensitively. A part with no gh word is not checked.
   n=0
-  while [ "$n" -lt "${#words[@]}" ] && [[ ${words[$n]} =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do n=$((n + 1)); done
+  while [ "$n" -lt "${#words[@]}" ]; do
+    w=$(lower_of "${words[$n]}")
+    [ "${w##*/}" = gh ] && break
+    n=$((n + 1))
+  done
   [ "$n" -lt "${#words[@]}" ] || return 0
-  [[ ${words[$n]##*/} == gh ]] || return 0
 
   lower=$(lower_of "$raw")
   [[ " $lower " =~ $gh_write_re ]] && write=1
@@ -191,6 +195,10 @@ check_gh_write() {
       j=$((j + 1))
     done
     pos=$(lower_of "${words[$j]:-}")
+    # Dot segments, double slashes and percent-encoding could reach another repository once normalised.
+    case $pos in
+      *..* | */./* | *//* | *%*) block "the API path has a dot segment, a double slash or an encoded character. Name the fork plainly: repos/ValentinK-tech/finlynq/... (AGENTS.md, Pull requests)." ;;
+    esac
     [ "$pos" = graphql ] &&
       block "GraphQL calls that write are blocked for agents. Use gh pr, gh issue or gh api repos/ValentinK-tech/finlynq/... (AGENTS.md, Pull requests)."
     case $pos in

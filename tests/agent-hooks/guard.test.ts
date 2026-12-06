@@ -50,6 +50,14 @@ describe("guard.sh blocks what AGENTS.md forbids", () => {
     ["GraphQL write read from a file", "gh api graphql -F query=@m.graphql -f n=repos/ValentinK-tech/finlynq/"],
     ["variable set without naming the fork", "gh variable set X --body y"],
     ["update-branch without naming the fork", "gh pr update-branch 12"],
+    ["env prefix", "env gh issue comment 1 -b x"],
+    ["bash -c wrapper", "bash -c \"gh issue comment 1 -b x\""],
+    ["loop body", "for n in 1; do gh issue comment $n -b x; done"],
+    ["xargs", "xargs gh issue comment 1 -b x"],
+    ["upper-case command word", "GH issue create -t a -b b"],
+    ["bundled short flag hides -F", "gh api -iF body=x repos/o/r/issues/1/comments"],
+    ["dot segments in the endpoint", "gh api -XPOST repos/valentink-tech/finlynq/../../finlynq/issues/1/comments -f body=x"],
+    ["a commit message that mentions a gh write", "git commit -m 'gh pr create is blocked without -R'"],
   ])("%s", (_label, command) => {
     const { code } = run(command);
     expect(code).toBe(2);
@@ -76,8 +84,7 @@ describe("guard.sh lets ordinary work through", () => {
     ["write through the API on the fork", "gh api repos/ValentinK-tech/finlynq/issues -f title=x"],
     ["PATCH the fork repository itself", "gh api -X PATCH repos/ValentinK-tech/finlynq -f name=x"],
     ["set a secret on the fork", "gh secret set NAME -R ValentinK-tech/finlynq"],
-    ["a printf that only mentions gh", "printf '%s\\n' 'gh pr create --title x'"],
-    ["a commit message that mentions gh", "git commit -m 'gh pr create is blocked without -R'"],
+    ["a commit message that mentions gh", "git commit -F msg.txt"],
   ])("%s", (_label, command) => {
     const { code } = run(command);
     expect(code).toBe(0);
