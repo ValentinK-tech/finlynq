@@ -68,11 +68,14 @@ export async function loadForecastInputs(
   const keyOfCategory = new Map<number, string>();
   for (const c of ctx.categories) {
     const gs = c.type === "E" ? ctx.groupSettings.get(c.group) : undefined;
+    if (c.excluded || gs?.excluded) continue;
     if (c.countsInTotals === false) {
-      leftOut.push({ key: categoryKey(c.id), label: c.name, reason: "Household contribution: counted in each account's own figures, not in the household forecast." });
+      // Listed only when it has a budget from this month on, as the loan branch does.
+      if (Object.keys(budgets.categories.get(c.id) ?? {}).some((m) => m >= startMonth)) {
+        leftOut.push({ key: categoryKey(c.id), label: c.name, reason: "Household contribution: counted in each account's own figures, not in the household forecast." });
+      }
       continue;
     }
-    if (c.excluded || gs?.excluded) continue;
     if (coveredByLoan.has(c.id)) {
       if (Object.keys(budgets.categories.get(c.id) ?? {}).some((m) => m >= startMonth)) {
         leftOut.push({ key: categoryKey(c.id), label: c.name, reason: "Loan interest: the loan payment already includes it, so its budget is not counted again." });

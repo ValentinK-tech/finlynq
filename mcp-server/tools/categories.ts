@@ -205,10 +205,10 @@ export function registerCategoriesTools(server: McpServer, ctx: PgToolContext) {
   async function opSetCountsInTotals(args: { id: number; counts_in_totals: boolean }): Promise<ToolResult> {
     const updated = await q(db, sql`
       UPDATE categories SET counts_in_totals = ${args.counts_in_totals}
-      WHERE id = ${args.id} AND user_id = ${userId}
+      WHERE id = ${args.id} AND user_id = ${userId} AND type IN ('E', 'I')
       RETURNING id
     `);
-    if (!updated.length) return err(`No category with id ${args.id} for this user.`);
+    if (!updated.length) return err(`No expense or income category with id ${args.id} for this user. Transfer categories are not flagged.`);
     return text({
       success: true,
       data: {

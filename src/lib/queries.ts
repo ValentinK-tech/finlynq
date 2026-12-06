@@ -1061,8 +1061,7 @@ export async function getSpendingByCategoryAndCurrency(userId: string, startDate
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        eq(categories.type, "E"),
-        eq(categories.countsInTotals, true)
+        eq(categories.type, "E")
       )
     )
     .groupBy(categories.id, categories.nameCt, categories.group, categories.type, flows.currency)
