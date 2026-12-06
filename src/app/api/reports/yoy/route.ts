@@ -136,6 +136,8 @@ export async function GET(request: NextRequest) {
           gte(schema.transactionCategoryFlows.date, `${year}-01-01`),
           lte(schema.transactionCategoryFlows.date, `${year}-12-31`),
           sql`${schema.categories.type} IN ('I', 'E')`,
+          // Household contributions (counts_in_totals = false) stay out of household totals.
+          eq(schema.categories.countsInTotals, true),
           ...(accountIds ? [inArray(schema.transactionCategoryFlows.accountId, accountIds)] : []),
           ...(tagCondition ? [tagCondition] : []),
         )

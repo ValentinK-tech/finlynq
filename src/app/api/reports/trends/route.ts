@@ -107,6 +107,8 @@ export async function GET(request: NextRequest) {
     gte(schema.transactionCategoryFlows.date, startDate),
     lte(schema.transactionCategoryFlows.date, endDate),
     sql`${schema.categories.type} IN ('I', 'E')`,
+    // Household contributions (counts_in_totals = false) stay out of household totals.
+    eq(schema.categories.countsInTotals, true),
   ];
   if (isBusiness) conditions.push(eq(schema.transactionCategoryFlows.isBusiness, 1));
   if (accountIds) conditions.push(inArray(schema.transactionCategoryFlows.accountId, accountIds));

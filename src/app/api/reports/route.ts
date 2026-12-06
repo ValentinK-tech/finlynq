@@ -71,6 +71,11 @@ export async function GET(request: NextRequest) {
     ];
     if (isBusiness) conditions.push(eq(schema.transactionCategoryFlows.isBusiness, 1));
     if (accountIds) conditions.push(inArray(schema.transactionCategoryFlows.accountId, accountIds));
+    // Household contributions (counts_in_totals = false) are counted in each
+    // account's own figures, not in household totals. Without this filter the
+    // "(in)" side was added to Total Income and the monthly income series on top
+    // of the contributor's own income, so it counted twice.
+    conditions.push(eq(schema.categories.countsInTotals, true));
 
     // Stream D Phase 4 â€” plaintext name dropped. Group on stable id +
     // category metadata; decrypt name_ct in-memory after aggregation.
