@@ -1061,7 +1061,8 @@ export async function getSpendingByCategoryAndCurrency(userId: string, startDate
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        eq(categories.type, "E")
+        eq(categories.type, "E"),
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(categories.id, categories.nameCt, categories.group, categories.type, flows.currency)
@@ -1090,7 +1091,8 @@ export async function getIncomeVsExpenses(userId: string, startDate: string, end
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        sql`${categories.type} IN ('E', 'I')`
+        sql`${categories.type} IN ('E', 'I')`,
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(monthExpr(flows.date), categories.type, flows.currency, flows.reportingCurrency)
@@ -1124,7 +1126,8 @@ export async function getIncomeExpenseByCategory(userId: string, startDate: stri
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        sql`${categories.type} IN ('E', 'I')`
+        sql`${categories.type} IN ('E', 'I')`,
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(
@@ -1161,7 +1164,8 @@ export async function getSpendingByCategoryWithReporting(userId: string, startDa
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        eq(categories.type, "E")
+        eq(categories.type, "E"),
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(categories.id, categories.nameCt, categories.group, categories.type, flows.currency, flows.reportingCurrency)

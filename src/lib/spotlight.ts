@@ -298,7 +298,8 @@ async function getSpendingAnomalies(
         eq(flows.userId, userId),
         gte(flows.date, startDate),
         lte(flows.date, endDate),
-        eq(categories.type, "E")
+        eq(categories.type, "E"),
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(categories.id, categories.nameCt, flows.currency)
@@ -317,7 +318,8 @@ async function getSpendingAnomalies(
         eq(flows.userId, userId),
         gte(flows.date, prevStart),
         lte(flows.date, prevEnd),
-        eq(categories.type, "E")
+        eq(categories.type, "E"),
+        eq(categories.countsInTotals, true)
       )
     )
     .groupBy(categories.id, flows.currency)

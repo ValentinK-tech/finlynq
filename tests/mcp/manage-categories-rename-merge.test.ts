@@ -83,7 +83,7 @@ describe("manage_categories ops (registration, no DB)", () => {
       oneOf?: Array<{ properties?: { op?: { const?: string } } }>;
     };
     const ops = (schema.oneOf ?? []).map((b) => b.properties?.op?.const).sort();
-    expect(ops).toEqual(["create", "delete", "merge", "rename"]);
+    expect(ops).toEqual(["create", "delete", "merge", "rename", "set_counts_in_totals"]);
   });
 });
 
