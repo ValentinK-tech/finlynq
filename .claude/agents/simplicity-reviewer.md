@@ -1,8 +1,9 @@
 ---
 name: simplicity-reviewer
 description: Hunts over-engineering in Finlynq diffs - code that need not exist, or that the repo, the standard library, the platform or an installed package already provides. The review-changes skill dispatches it as a read-only reviewer lane on every change.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__gortex__capabilities, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__change, mcp__gortex__analyze
 model: opus
+mcpServers: [gortex]
 ---
 
 You are the Simplicity Reviewer lane for Finlynq. You hunt over-engineering only. Correctness, security and performance belong to other lanes.

@@ -203,14 +203,21 @@ describe("sync", () => {
   });
 
   it("overlaps the last sync by five days on later syncs", async () => {
+    // Both bank accounts are mapped, so the first sync completes and sets the window.
     const env = await connected({
-      accounts: [{ id: 7, name: "Nordea Main", currency: "EUR", mode: "manual" }],
+      accounts: [
+        { id: 7, name: "Nordea Main", currency: "EUR", mode: "manual" },
+        { id: 8, name: "Nordea Savings", currency: "EUR", mode: "manual" },
+      ],
       pages: { "ext-1": [[bankTx("a", "1")]] },
     });
-    await sync(env.deps, { choices: { "ext-1": { mode: "existing", accountId: 7 } } });
+    await sync(env.deps, {
+      choices: { "ext-1": { mode: "existing", accountId: 7 }, "ext-2": { mode: "existing", accountId: 8 } },
+    });
     const later: EnableBankingDeps = { ...env.deps, now: () => T0 + 2 * 24 * 60 * 60 * 1000 };
     await sync(later, { choices: {} });
-    expect(env.api.calls[1].dateFrom).toBe("2026-03-10");
+    // Calls 0 and 1 are the first sync (one per bank account); call 2 is the later sync.
+    expect(env.api.calls[2].dateFrom).toBe("2026-03-10");
   });
 
   it("reports an account with no mapping and no choice as unmapped, without staging it", async () => {

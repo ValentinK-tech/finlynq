@@ -29,7 +29,9 @@ docker_push_re='(^|[[:space:]/])docker[[:space:]]+(image[[:space:]]+)?push([[:sp
 workflow_re='(^|[[:space:]/])gh[[:space:]]+(.*[[:space:]])?(workflow[[:space:]]+(run|enable|disable)|run[[:space:]]+(rerun|cancel))([[:space:]]|$)'
 dispatch_re='/actions/(workflows/[^[:space:]]+/dispatches|(runs|jobs)/[^[:space:]]+/rerun)'
 # gh subcommands and flags that change something; reads (view, list, checks, status) are not in it.
-gh_write_re='(^|[[:space:]])(create|merge|edit|comment|close|reopen|review|ready|delete|transfer|pin|unpin|lock|unlock|rename|sync|fork|-X|--method|-f|-F|--field|--raw-field)([[:space:]]|$)'
+# Matched on the lowercased command. Flags also match with an attached value (-XPOST, --method=POST, -fbody=x).
+gh_write_re='(^|[[:space:]])(create|merge|edit|comment|close|reopen|review|ready|delete|transfer|pin|unpin|lock|unlock|rename|sync|fork|update-branch|develop|revert|set|upload|add|archive|alias|-x[^[:space:]]*|--method[^[:space:]]*|-f[^[:space:]]*|--field[^[:space:]]*|--raw-field[^[:space:]]*|--input[^[:space:]]*)([[:space:]]|$)'
+graphql_mutation_re='api[[:space:]].*graphql.*mutation'
 api_merge_re='(^|[[:space:]/])gh[[:space:]]+(.*[[:space:]])?api[[:space:]].*pulls/[0-9]+/merge'
 # GraphQL merges, checked on the whole command, since the query's braces split it into parts.
 graphql_merge_re='gh[[:space:]].*api[[:space:]].*(mergePullRequest|enablePullRequestAutoMerge)'
@@ -149,6 +151,66 @@ check_merge() {
   return 0
 }
 
+# gh writes (create, merge, edit, comment, a write through the API, ...) must name the fork. Without
+# -R, gh picks the remote it prefers, which can be upstream (finlynq/finlynq), so an unnamed write
+# is blocked. Only a part whose command word is gh is checked (a printf or a commit message that
+# mentions gh is not). Backslashes are dropped first: \gh runs gh. Reads are not checked here.
+lower_of() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+check_gh_write() {
+  local raw lower n j k w pos repo='' write=''
+  local -a words
+  raw=${1//\\/}
+  read -ra words <<<"$raw"
+  # Skip VAR=value prefixes; the command word must then be gh (or a path ending in /gh).
+  n=0
+  while [ "$n" -lt "${#words[@]}" ] && [[ ${words[$n]} =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do n=$((n + 1)); done
+  [ "$n" -lt "${#words[@]}" ] || return 0
+  [[ ${words[$n]##*/} == gh ]] || return 0
+
+  lower=$(lower_of "$raw")
+  [[ " $lower " =~ $gh_write_re ]] && write=1
+  [ -n "$write" ] || return 0
+  [[ $lower =~ $graphql_mutation_re ]] &&
+    block "agents do not change data through GraphQL mutations with gh. Use gh pr, gh issue or gh api repos/ValentinK-tech/finlynq/... (AGENTS.md, Pull requests)."
+  [[ $lower == *finlynq/finlynq* ]] &&
+    block "agents do not write to the canonical repository (finlynq/finlynq) with gh. Pull requests, issues and comments stay on the fork (AGENTS.md, Remotes). Reads (gh pr view, gh issue view) are fine."
+
+  if [ "$(lower_of "${words[$((n + 1))]:-}")" = api ]; then
+    # gh api takes no -R: the first path argument must be the fork's repository.
+    j=$((n + 2))
+    while [ "$j" -lt "${#words[@]}" ]; do
+      w=${words[$j]}
+      case $w in
+        -*)
+          case $w in
+            -X | --method | -H | --header | -f | -F | --raw-field | --field | --input | -q | --jq | -t | --template | --hostname | -p | --preview) j=$((j + 1)) ;;
+          esac ;;
+        *) break ;;
+      esac
+      j=$((j + 1))
+    done
+    pos=$(lower_of "${words[$j]:-}")
+    [ "$pos" = graphql ] &&
+      block "GraphQL calls that write are blocked for agents. Use gh pr, gh issue or gh api repos/ValentinK-tech/finlynq/... (AGENTS.md, Pull requests)."
+    case $pos in
+      repos/valentink-tech/finlynq | repos/valentink-tech/finlynq/* | /repos/valentink-tech/finlynq | /repos/valentink-tech/finlynq/*) return 0 ;;
+    esac
+    block "a gh api write must name the fork in its path: repos/ValentinK-tech/finlynq/... Without it gh can reach the canonical repository (finlynq/finlynq)."
+  fi
+
+  # Every other gh command: the last -R or --repo wins, as it does in gh.
+  for ((k = n + 1; k < ${#words[@]}; k++)); do
+    w=${words[$k]}
+    case $w in
+      -R | --repo) repo=${words[$((k + 1))]:-}; k=$((k + 1)) ;;
+      --repo=*) repo=${w#--repo=} ;;
+    esac
+  done
+  [ "$(lower_of "$repo")" = valentink-tech/finlynq ] && return 0
+  block "a gh write must name the fork: add -R ValentinK-tech/finlynq. Without it gh can pick the canonical repository (finlynq/finlynq)."
+}
+
 read_input
 [[ $cmd =~ $graphql_merge_re ]] && block "merge with gh pr merge <number>, so this hook can check CI first."
 split_parts
@@ -164,9 +226,7 @@ for part in ${parts[@]+"${parts[@]}"}; do
     block "agents do not start, rerun or change GitHub workflows. Deploys run from CI on push; fix a failing check and push instead (AGENTS.md, Deployment)."
   fi
   [[ $part =~ $dispatch_re ]] && block "agents do not dispatch or rerun workflows through the API (AGENTS.md, Deployment)."
-  if [[ $part =~ (^|[[:space:]/])gh[[:space:]] && $part == *finlynq/finlynq* && $part =~ $gh_write_re ]]; then
-    block "agents do not write to the canonical repository (finlynq/finlynq) with gh. Pull requests, issues and comments stay on the fork (AGENTS.md, Remotes). Reads (gh pr view, gh issue view) are fine."
-  fi
+  check_gh_write "$part"
   [[ $part =~ $api_merge_re ]] && block "merge with gh pr merge <number>, so this hook can check CI first."
   check_env_files "$part"
   if git_args "$part" "$dir" push; then

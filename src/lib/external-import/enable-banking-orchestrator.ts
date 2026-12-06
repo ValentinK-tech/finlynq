@@ -253,10 +253,13 @@ export async function sync(
 
   const now = deps.now?.() ?? Date.now();
   // A full-history sync asks the bank for 90 days, whatever the saved window is.
+  // The window never reaches back further than FIRST_SYNC_DAYS. The window also holds while an
+  // account is unmapped, so without this cap a stale lastSyncAt would let the range grow forever.
+  const firstSyncFrom = now - FIRST_SYNC_DAYS * DAY_MS;
   const dateFrom = isoDate(
     session.lastSyncAt && !opts.fullHistory
-      ? Date.parse(session.lastSyncAt) - OVERLAP_DAYS * DAY_MS
-      : now - FIRST_SYNC_DAYS * DAY_MS,
+      ? Math.max(Date.parse(session.lastSyncAt) - OVERLAP_DAYS * DAY_MS, firstSyncFrom)
+      : firstSyncFrom,
   );
   const mapping = (await deps.vault.get<Record<string, number>>(CONNECTOR_ACCOUNT_MAP)) ?? {};
   const choices = opts.choices ?? {};
@@ -331,6 +334,9 @@ export async function sync(
       });
     } catch (err) {
       if (isReconnectError(err)) {
+        // Keep the mapping of accounts created or linked earlier in this run, or the
+        // next sync after reconnecting offers to create them again.
+        if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
         await deps.vault.put(CONNECTOR_SESSION, { ...session, needsReconnect: true });
         throw new EnableBankingFlowError(
           "Your bank connection has expired. Connect the bank again.",
@@ -347,7 +353,8 @@ export async function sync(
   if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
   // Advance the window only when every account synced. After a failed sync the next
   // sync starts from the same window, so the failed account's history is not skipped.
-  if (result.errors.length === 0) {
+  // An account still unmapped has not been fetched at all, so it holds the window too.
+  if (result.errors.length === 0 && result.unmapped.length === 0) {
     await deps.vault.put(CONNECTOR_SESSION, { ...session, lastSyncAt: new Date(now).toISOString() });
   }
   result.existingAccounts = ledgerAccounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency }));
@@ -492,7 +499,7 @@ export function createDefaultLedger(userId: string, dek: Buffer): EnableBankingL
  * the server and never reaches the client or the logs.
  */
 const NOT_CONFIGURED =
-  "Enable Banking is not configured on this server. On a self-hosted install, add it under Settings → Bank feeds.";
+  "Enable Banking is not configured on this server. Set EB_APPLICATION_ID and EB_PRIVATE_KEY_PATH in the server environment, or on a self-hosted install with PF_SELF_HOSTED=true add the key under Settings → Bank feeds.";
 
 /**
  * Builds the bank client from the environment or the stored, encrypted key. It is

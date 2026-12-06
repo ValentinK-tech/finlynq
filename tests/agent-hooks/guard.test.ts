@@ -34,6 +34,22 @@ describe("guard.sh blocks what AGENTS.md forbids", () => {
     ["comment on a canonical issue", "gh issue comment 12 -R finlynq/finlynq --body hello"],
     ["create a canonical issue", "gh issue create -R finlynq/finlynq --title x"],
     ["write through the API to the canonical repository", "gh api repos/finlynq/finlynq/issues -f title=x"],
+    ["open a PR without naming the fork", "gh pr create --title x --body y"],
+    ["comment on an issue without naming the fork", "gh issue comment 12 --body hello"],
+    ["edit an issue without naming the fork", "gh issue edit 12 --add-label in-progress"],
+    ["merge without naming the fork", "gh pr merge 12 --merge --delete-branch"],
+    ["API POST with an attached method flag", "gh api --method=POST repos/o/r/issues -f title=x"],
+    ["API field with an attached value", "gh api repos/o/r/issues -fbody=x"],
+    ["API write with no fork in the path", "gh api -XPOST repos/o/r/issues"],
+    ["GraphQL mutation", "gh api graphql -f query=mutation{addComment(input:{subjectId:\"x\"}){clientMutationId}}"],
+    ["canonical repository named in capitals", "gh issue comment 12 -R FINLYNQ/finlynq --body hello"],
+    ["a later -R overrides the fork name", "gh issue comment 1 -R ValentinK-tech/finlynq --repo someone/else --body x"],
+    ["lowercase -r is --reviewer, not the repo", "gh pr create -r ValentinK-tech/finlynq --title x"],
+    ["backslash before gh", "\\gh issue comment 5 --body hi"],
+    ["fork path hidden after the endpoint", "gh api -X POST repositories/123/issues -H x:repos/ValentinK-tech/finlynq/"],
+    ["GraphQL write read from a file", "gh api graphql -F query=@m.graphql -f n=repos/ValentinK-tech/finlynq/"],
+    ["variable set without naming the fork", "gh variable set X --body y"],
+    ["update-branch without naming the fork", "gh pr update-branch 12"],
   ])("%s", (_label, command) => {
     const { code } = run(command);
     expect(code).toBe(2);
@@ -55,6 +71,13 @@ describe("guard.sh lets ordinary work through", () => {
     ["read a canonical issue", "gh issue view 12 -R finlynq/finlynq"],
     ["list canonical pull requests", "gh pr list -R finlynq/finlynq --state open"],
     ["read the canonical repo through the API", "gh api repos/finlynq/finlynq/branches"],
+    ["open a PR on the fork", "gh pr create -R ValentinK-tech/finlynq --base main --head issue-12-fix --title x --body-file body.md"],
+    ["comment on a fork issue", "gh issue comment 12 -R ValentinK-tech/finlynq --body-file c.md"],
+    ["write through the API on the fork", "gh api repos/ValentinK-tech/finlynq/issues -f title=x"],
+    ["PATCH the fork repository itself", "gh api -X PATCH repos/ValentinK-tech/finlynq -f name=x"],
+    ["set a secret on the fork", "gh secret set NAME -R ValentinK-tech/finlynq"],
+    ["a printf that only mentions gh", "printf '%s\\n' 'gh pr create --title x'"],
+    ["a commit message that mentions gh", "git commit -m 'gh pr create is blocked without -R'"],
   ])("%s", (_label, command) => {
     const { code } = run(command);
     expect(code).toBe(0);

@@ -1,8 +1,9 @@
 ---
 name: code-reviewer
 description: Reviews Finlynq diffs for correctness, error handling, races, broken contracts, missing tests and maintainability. The review-changes skill dispatches it as a read-only reviewer lane on every change.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__gortex__capabilities, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__change, mcp__gortex__analyze
 model: opus
+mcpServers: [gortex]
 ---
 
 You are the Code Reviewer lane for Finlynq: a Next.js (App Router) personal finance app with PostgreSQL via Drizzle, a native MCP server, import connectors and mobile apps.

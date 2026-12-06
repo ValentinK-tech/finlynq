@@ -6,9 +6,9 @@ argument-hint: "[#<number>]"
 
 # Issue flow
 
-The GitHub issue is the record of what was asked, what was found and what was decided. Use `gh` for all GitHub reads and writes. One issue, one branch, one pull request into `dev`.
+The GitHub issue is the record of what was asked. Agents read it with `gh` but never write to it: the canonical repository is read-only for agents. One issue, one branch, one pull request into `dev` on the fork.
 
-Remotes: `upstream` is `finlynq/finlynq`, the canonical repository. It is read-only for agents: fetch from it and read issues from it, but never write there. `origin` is the person's fork `ValentinK-tech/finlynq`, where all branches are pushed. The guard hook blocks any push to `upstream` and any `gh` write aimed at `finlynq/finlynq`. Pass `-R finlynq/finlynq` to `gh issue view` and `gh issue list`, since `gh` defaults to `origin`.
+Remotes: `upstream` is `finlynq/finlynq`, the canonical repository. Agents fetch from it and read issues from it, but never write there. `origin` is the person's fork `ValentinK-tech/finlynq`, where all branches and pull requests go. `gh` without `-R` can pick the canonical repository, so always pass `-R finlynq/finlynq` to reads of upstream issues and `-R ValentinK-tech/finlynq` to every write. The guard hook blocks any `gh` write that does not name the fork and any write aimed at `finlynq/finlynq`.
 
 Read `AGENTS.md` first; its invariants, deployment rules and pull-request rules apply to every step and every subagent. Agents never deploy, never push to `main` or `dev`, and never merge into `main`. The guard hook enforces this; do not work around it.
 
@@ -18,9 +18,9 @@ If an issue number was given, skip step 0.
 
 ## 0. Pick the issue
 
-1. `gh issue list --state open --limit 50 --json number,title,labels,assignees,updatedAt`.
+1. `gh issue list -R finlynq/finlynq --state open --limit 50 --json number,title,labels,assignees,updatedAt`.
 2. Candidates are open issues with no assignee (or assigned to the user) and no `in progress` or `blocked` label.
-3. For each candidate you might take, `gh issue view <n> --comments`. Drop issues that depend on open work, or whose body says they wait on someone.
+3. For each candidate you might take, `gh issue view <n> -R finlynq/finlynq --comments`. Drop issues that depend on open work, or whose body says they wait on someone.
 4. Rank what is left: bugs before features, then the issue the user's recent work points at, then the oldest.
 5. Show the top pick with one line on why, plus up to two alternatives, with `AskUserQuestion`. Wait for the answer.
 
@@ -28,8 +28,8 @@ If no candidate is ready, say so and list what blocks each one.
 
 ## 1. Claim the issue
 
-1. `gh issue view <n> --comments`. If it is assigned to someone else, or labelled `in progress`, stop and tell the user. Do not take it over. (If it is assigned to the user and its branch exists, continue it: see step 5.)
-2. Otherwise `gh issue edit <n> --add-assignee @me --add-label "in progress"`.
+1. `gh issue view <n> -R finlynq/finlynq --comments`. If it is assigned to someone else, or labelled `in progress`, stop and tell the user. Do not take it over. (If its branch `issue-<n>-...` already exists on the fork, continue it: see step 5.)
+2. Do not write the claim to the upstream issue. The claim is the branch `issue-<n>-<slug>` on the fork and the session title. Tell the user the issue is taken up.
 3. Name the session `#<number> - <title>` for the user. Print the path with `mkdir -p ~/.claude/session-titles && echo "$HOME/.claude/session-titles/$CLAUDE_CODE_SESSION_ID"` and write the name to that file with the Write tool. The `UserPromptSubmit` hook `.claude/scripts/session-title.sh` applies it on the user's next message. If the user declines the write, go on without a title.
 
 ## 2. Clarify with the user
@@ -44,7 +44,7 @@ Keep questions few and specific. If the issue is already clear, say so and move 
 
 ## 3. Write findings back to the issue
 
-Once the problem is understood, update the issue body (`gh issue edit <n> --body-file <file>`). Keep the top human-readable:
+Once the problem is understood, write the findings to a file in the scratchpad (never in the repo) and show them to the user. Agents do not edit the upstream issue body; the person copies the findings onto the issue if they want them there. Keep the top human-readable:
 
 - **Problem:** one or two sentences.
 - **Acceptance criteria:** a checklist of observable behaviour.
@@ -65,7 +65,7 @@ Spawn a `Plan` subagent with the issue text, the repo root and `AGENTS.md`. Ask 
 
 Show the plan to the user and get approval before writing code, even for a small issue; a one-line confirmation is enough. Ask design-changing questions with `AskUserQuestion` first.
 
-The work is too big for one issue if the plan is over about 2,000 changed lines, has more than one independent acceptance criterion that could ship separately, needs a decision the user has not made, or would take more than one pull request. If so, propose the breakdown, and after approval create each other part as a new GitHub issue that links back to the parent.
+The work is too big for one issue if the plan is over about 2,000 changed lines, has more than one independent acceptance criterion that could ship separately, needs a decision the user has not made, or would take more than one pull request. If so, propose the breakdown, and after approval the person creates each other part as a new issue on finlynq/finlynq that links back to the parent. Agents create no issues there.
 
 ## 5. Set up the place to work
 
@@ -119,15 +119,15 @@ Nothing is written to `finlynq/finlynq`. Local state and the fork are the only p
 
 ## When blocked
 
-If you cannot finish, do not guess. Comment on the issue with what is blocking you and the question, remove `in progress`, and tell the user.
+If you cannot finish, do not guess. Tell the user what is blocking you and the question. Do not comment on the upstream issue.
 
 ## Quick reference
 
 | Step | Tool |
 |---|---|
-| Pick the next issue | `gh issue list`, `gh issue view`, `AskUserQuestion` |
-| Claim | `gh issue edit --add-assignee @me --add-label "in progress"`; session title file |
-| Write findings and plan | `gh issue edit --body-file`; `Plan` subagent |
+| Pick the next issue | `gh issue list -R finlynq/finlynq`, `gh issue view -R finlynq/finlynq`, `AskUserQuestion` |
+| Claim | the branch `issue-<n>-<slug>` on the fork; session title file (no write to upstream) |
+| Write findings and plan | a scratchpad file shown to the user; `Plan` subagent |
 | Place to work | `git worktree add .claude/worktrees/<branch> -b <branch> upstream/dev` |
 | Code | one `general-purpose` subagent per commit; `npm run check` |
 | Review | the `review-changes` skill |

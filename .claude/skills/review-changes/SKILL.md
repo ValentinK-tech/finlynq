@@ -1,11 +1,11 @@
 ---
 name: review-changes
-description: Finlynq's review flow. Use before calling a code change done and before opening a pull request. Runs read-only reviewer agents in parallel over the branch diff, has the reality checker verify their blockers and majors, fixes those in at most 2 rounds, runs npm run check and marks the diff as reviewed.
+description: Finlynq's review flow. Use before calling a code change done, before pushing a branch to the fork, and before opening a pull request. Runs read-only reviewer agents in parallel over the branch diff, has the reality checker verify their blockers and majors, fixes those in at most 2 rounds, runs npm run check and marks the diff as reviewed.
 ---
 
 # Review changes
 
-Run this from the **main session**. Subagents cannot launch subagents, so the reviewers, verifiers and fixers are all dispatched from here. When builder subagents wrote the code, review their combined diff after they return; a builder never reviews its own work.
+Pull requests are always opened on the local fork (`ValentinK-tech/finlynq`, base `main`), never against `finlynq/finlynq`. Run this from the **main session**. Subagents cannot launch subagents, so the reviewers, verifiers and fixers are all dispatched from here. When builder subagents wrote the code, review their combined diff after they return; a builder never reviews its own work.
 
 Reviewers and verifiers run no checks. Fixers run narrow checks only (`npx vitest run <file>`, `npx eslint <file>`). `npm run check` runs after the merge in step 1 and again in step 7, after the review is clean.
 

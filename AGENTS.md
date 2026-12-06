@@ -60,7 +60,8 @@ These instructions apply to every agent in this repo. `CLAUDE.md` loads this fil
 - Agents never push to `upstream`, never open, comment on, edit, merge or close anything in `finlynq/finlynq`. `guard.sh` blocks it. Whether to contribute back upstream is the person's decision, made outside these agent workflows.
 - Work branches branch from `upstream/dev` and are pushed to `origin`. Branch names are `issue-<n>-<short-slug>` for issue work, or `<type>/<short-slug>`.
 - Keep the branch current with `upstream/dev` (`git fetch upstream && git merge --no-edit upstream/dev`). `behind-main.sh` warns when it is behind.
-- Before opening a pull request, run `npm run check` and `npm run build`. Both must pass. Run the `review-changes` skill first.
+- Before pushing a branch to the fork, run the `review-changes` skill and `npm run check`. Both must pass with no open blockers or majors.
+- Before opening a pull request, run `npm run build` as well. It must pass.
 - The description says what changed, why, which areas it touched, how it was checked, and links the issue (`Fixes #n`). Put notes in the description, not in the commit.
 - Do not merge if CI fails, the branch has conflicts, or a reviewer asked for changes. If a failing test also fails on `dev`, say so in the pull request instead of changing the test.
 - If the work leaves open points, record each as a GitHub issue, linked to the original, and say so in the pull request.

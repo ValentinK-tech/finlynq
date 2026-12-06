@@ -9,7 +9,7 @@ import { sync, type EnableBankingDeps } from "@/lib/external-import/enable-banki
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.parse("2026-12-06T12:00:00Z");
 
-function makeDeps(failing: string[]) {
+function makeDeps(failing: string[], failStatus?: number) {
   const store = new Map<string, unknown>();
   const requested: Array<{ accountId: string; dateFrom?: string }> = [];
   const accounts: Array<{ id: string; name: string; currency: string; mode: string }> = [];
@@ -27,7 +27,9 @@ function makeDeps(failing: string[]) {
       getBalances: async () => [],
       iterateTransactions: async function* (accountId: string, opts: { dateFrom?: string }) {
         requested.push({ accountId, dateFrom: opts.dateFrom });
-        if (failing.includes(accountId)) throw new Error("bank unavailable");
+        if (failing.includes(accountId)) {
+          throw Object.assign(new Error("bank unavailable"), failStatus ? { httpStatus: failStatus } : {});
+        }
         yield [];
       },
     },
@@ -71,5 +73,38 @@ describe("sync window", () => {
     const result = await sync(deps, { choices: { "ext-ok": { mode: "create" } }, fullHistory: true });
     expect(result.errors).toEqual([]);
     expect(requested[0]?.dateFrom).toBe(new Date(T0 - 90 * DAY).toISOString().slice(0, 10));
+  });
+  it("keeps the window while an account is still unmapped, so linking it later still gets 90 days", async () => {
+    const { deps, store, requested } = makeDeps([]);
+    store.set("enable-banking", { sessionId: "s", accounts: ["ext-new"], aspspName: "SEB", aspspCountry: "SE", connectedAt: new Date(T0).toISOString() });
+
+    // First sync: nothing is linked yet, so the account is only reported as unmapped.
+    const first = await sync(deps, {});
+    expect(first.unmapped.length).toBe(1);
+    expect((store.get("enable-banking") as { lastSyncAt?: string }).lastSyncAt).toBeUndefined();
+
+    // The user links it now. The history window must still be the full 90 days.
+    requested.length = 0;
+    const second = await sync(deps, { choices: { "ext-new": { mode: "create" } } });
+    expect(second.errors).toEqual([]);
+    expect(requested[0]?.dateFrom).toBe(new Date(T0 - 90 * DAY).toISOString().slice(0, 10));
+  });
+  it("never asks for more than 90 days, even when the last sync is old and an account is still unmapped", async () => {
+    const { deps, store, requested } = makeDeps([]);
+    store.set("enable-banking", { sessionId: "s", accounts: ["ext-new", "ext-other"], aspspName: "SEB", aspspCountry: "SE", connectedAt: new Date(T0).toISOString(), lastSyncAt: new Date(T0 - 200 * DAY).toISOString() });
+
+    // ext-other stays unmapped, so the window is held. The fetch must still start 90 days back.
+    const result = await sync(deps, { choices: { "ext-new": { mode: "create" } } });
+    expect(result.unmapped.map((u) => u.externalId)).toEqual(["ext-other"]);
+    expect(requested[0]?.dateFrom).toBe(new Date(T0 - 90 * DAY).toISOString().slice(0, 10));
+  });
+  it("saves the mapping of an account created earlier in the run when the bank session has expired", async () => {
+    const { deps, store } = makeDeps(["ext-new"], 401);
+    store.set("enable-banking", { sessionId: "s", accounts: ["ext-new"], aspspName: "SEB", aspspCountry: "SE", connectedAt: new Date(T0).toISOString() });
+
+    await expect(sync(deps, { choices: { "ext-new": { mode: "create" } } })).rejects.toThrow("expired");
+    // The account was created before the bank refused the request. Its mapping must
+    // survive, or the next sync after reconnecting creates a duplicate.
+    expect((store.get("enable-banking-accounts") as Record<string, string>)["ext-new"]).toBe("acc-SEB 1");
   });
 });
