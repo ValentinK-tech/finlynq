@@ -19,17 +19,19 @@ export const dynamic = "force-dynamic";
  */
 export const POST = apiHandler({ auth: "encryption" }, async ({ request, userId, dek }) => {
   let choices: Record<string, AccountChoice> = {};
+  let fullHistory = false;
   try {
     const body = await request.json();
     if (body && typeof body.choices === "object" && body.choices !== null) {
       choices = body.choices as Record<string, AccountChoice>;
     }
+    fullHistory = body?.fullHistory === true;
   } catch {
     // No body: sync the accounts that are already mapped.
   }
 
   try {
-    return await sync(createDefaultDeps(userId, dek as Buffer), { choices });
+    return await sync(createDefaultDeps(userId, dek as Buffer), { choices, fullHistory });
   } catch (err) {
     if (err instanceof EnableBankingFlowError) {
       // 409 tells the UI to show "Reconnect your bank"; 400 is a usage error.

@@ -64,3 +64,13 @@ These instructions apply to every agent in this repo. `CLAUDE.md` loads this fil
 - The description says what changed, why, which areas it touched, how it was checked, and links the issue (`Fixes #n`). Put notes in the description, not in the commit.
 - Do not merge if CI fails, the branch has conflicts, or a reviewer asked for changes. If a failing test also fails on `dev`, say so in the pull request instead of changing the test.
 - If the work leaves open points, record each as a GitHub issue, linked to the original, and say so in the pull request.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

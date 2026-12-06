@@ -10,7 +10,6 @@
 // callback's state before exchanging the code for a session.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { enableBanking, type RawTransaction } from "@finlynq/import-connectors";
 import { db, schema } from "@/db";
@@ -24,6 +23,11 @@ import {
   saveConnectorCredentials,
   deleteConnectorCredentials,
 } from "./credentials";
+import {
+  createDbOperatorConfigStore,
+  loadBankCredentials,
+  OperatorConfigError,
+} from "./enable-banking-config";
 
 export const CONNECTOR_SESSION = "enable-banking";
 export const CONNECTOR_CONSENT = "enable-banking-consent";
@@ -242,14 +246,15 @@ export interface EnableBankingSyncResult {
 
 export async function sync(
   deps: EnableBankingDeps,
-  opts: { choices?: Record<string, AccountChoice> } = {},
+  opts: { choices?: Record<string, AccountChoice>; fullHistory?: boolean } = {},
 ): Promise<EnableBankingSyncResult> {
   const session = await deps.vault.get<StoredSession>(CONNECTOR_SESSION);
   if (!session) throw new EnableBankingFlowError("Connect a bank first.");
 
   const now = deps.now?.() ?? Date.now();
+  // A full-history sync asks the bank for 90 days, whatever the saved window is.
   const dateFrom = isoDate(
-    session.lastSyncAt
+    session.lastSyncAt && !opts.fullHistory
       ? Date.parse(session.lastSyncAt) - OVERLAP_DAYS * DAY_MS
       : now - FIRST_SYNC_DAYS * DAY_MS,
   );
@@ -269,8 +274,12 @@ export async function sync(
         if (choice?.mode === "existing") target = byId.get(choice.accountId);
         if (choice?.mode === "create") {
           const currency = await currencyOf(deps, externalId, deps.defaultCurrency ?? "EUR");
-          const id = await deps.ledger.createAccount(`${session.aspspName} ${index + 1}`, currency);
-          target = { id, name: `${session.aspspName} ${index + 1}`, currency, mode: "manual" };
+          const name = uniqueAccountName(
+            `${session.aspspName} ${index + 1}`,
+            [...byId.values()].map((a) => a.name),
+          );
+          const id = await deps.ledger.createAccount(name, currency);
+          target = { id, name, currency, mode: "manual" };
           byId.set(id, target);
         }
       }
@@ -291,6 +300,10 @@ export async function sync(
         accountName: target.name,
         defaultCurrency: target.currency,
       });
+      // Counts only (no names or amounts): shows what the bank returned for the window.
+      console.info(
+        `[enable-banking] account ${index + 1}: fetched ${txs.length} since ${dateFrom}, ${transformed.rows.length} booked, ${transformed.pending.length} pending`,
+      );
       if (transformed.rows.length === 0) {
         result.staged.push({
           accountId: target.id,
@@ -332,9 +345,26 @@ export async function sync(
   }
 
   if (mappingChanged) await deps.vault.put(CONNECTOR_ACCOUNT_MAP, mapping);
-  await deps.vault.put(CONNECTOR_SESSION, { ...session, lastSyncAt: new Date(now).toISOString() });
+  // Advance the window only when every account synced. After a failed sync the next
+  // sync starts from the same window, so the failed account's history is not skipped.
+  if (result.errors.length === 0) {
+    await deps.vault.put(CONNECTOR_SESSION, { ...session, lastSyncAt: new Date(now).toISOString() });
+  }
   result.existingAccounts = ledgerAccounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency }));
   return result;
+}
+
+/**
+ * Account names must be unique per user. When the bank's default name is taken,
+ * add a number, so "SEB 1" becomes "SEB 1 (2)".
+ */
+export function uniqueAccountName(base: string, taken: string[]): string {
+  const used = new Set(taken.map((name) => name.trim().toLowerCase()));
+  if (!used.has(base.trim().toLowerCase())) return base;
+  for (let n = 2; ; n++) {
+    const candidate = `${base} (${n})`;
+    if (!used.has(candidate.trim().toLowerCase())) return candidate;
+  }
 }
 
 async function currencyOf(deps: EnableBankingDeps, externalId: string, fallback: string): Promise<string> {
@@ -461,18 +491,27 @@ export function createDefaultLedger(userId: string, dek: Buffer): EnableBankingL
  * EB_PRIVATE_KEY (PEM text) or EB_PRIVATE_KEY_PATH (a file). The key stays on
  * the server and never reaches the client or the logs.
  */
-export function createDefaultApi(env: NodeJS.ProcessEnv = process.env): EnableBankingApi {
-  return createDefaultClient(env);
-}
+const NOT_CONFIGURED =
+  "Enable Banking is not configured on this server. On a self-hosted install, add it under Settings → Bank feeds.";
 
-function createDefaultClient(env: NodeJS.ProcessEnv): enableBanking.EnableBankingClient {
-  const applicationId = env.EB_APPLICATION_ID;
-  if (!applicationId) throw new EnableBankingFlowError("Enable Banking is not configured on this server.");
-  const privateKeyPem =
-    env.EB_PRIVATE_KEY ??
-    (env.EB_PRIVATE_KEY_PATH ? readFileSync(env.EB_PRIVATE_KEY_PATH, "utf8") : undefined);
-  if (!privateKeyPem) throw new EnableBankingFlowError("Enable Banking is not configured on this server.");
-  return new enableBanking.EnableBankingClient({ applicationId, privateKeyPem });
+/**
+ * Builds the bank client from the environment or the stored, encrypted key. It is
+ * built on every call, so a key saved in Settings applies at once and nothing
+ * stale is cached. The key is never logged.
+ */
+async function createDefaultClient(env: NodeJS.ProcessEnv = process.env): Promise<enableBanking.EnableBankingClient> {
+  let credentials: Awaited<ReturnType<typeof loadBankCredentials>>;
+  try {
+    credentials = await loadBankCredentials(createDbOperatorConfigStore(), env);
+  } catch (err) {
+    if (err instanceof OperatorConfigError) throw new EnableBankingFlowError(err.message);
+    throw err;
+  }
+  if (!credentials) throw new EnableBankingFlowError(NOT_CONFIGURED);
+  return new enableBanking.EnableBankingClient({
+    applicationId: credentials.applicationId,
+    privateKeyPem: credentials.privateKeyPem,
+  });
 }
 
 /** Banks Enable Banking offers in one country (ISO 3166-1 alpha-2). Names only, for the picker. */
@@ -480,7 +519,7 @@ export async function listBanks(
   country: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Array<{ name: string; country: string }>> {
-  const aspsps = await createDefaultClient(env).listAspsps(country);
+  const aspsps = await (await createDefaultClient(env)).listAspsps(country);
   return aspsps.map((a) => ({ name: a.name, country: a.country ?? country }));
 }
 
@@ -488,7 +527,26 @@ export async function listBanks(
 export function createDefaultDeps(userId: string, dek: Buffer): EnableBankingDeps {
   return {
     vault: createVault(userId, dek),
-    api: createDefaultApi(),
+    api: lazyDefaultApi(),
     ledger: createDefaultLedger(userId, dek),
+  };
+}
+
+/**
+ * The bank client is built on first use. Status and disconnect never call the
+ * bank, so they must work on a server where Enable Banking is not configured.
+ * A bank call on such a server still fails with the configuration error.
+ */
+function lazyDefaultApi(): EnableBankingApi {
+  // async so a configuration error is a rejected promise, like any other bank failure.
+  return {
+    startAuthorization: async (opts) => (await createDefaultClient()).startAuthorization(opts),
+    createSession: async (code) => (await createDefaultClient()).createSession(code),
+    getBalances: async (accountId) => (await createDefaultClient()).getBalances(accountId),
+    iterateTransactions: (accountId, opts) =>
+      // Lazy generator: a configuration error surfaces on the first page request.
+      (async function* () {
+        yield* (await createDefaultClient()).iterateTransactions(accountId, opts);
+      })(),
   };
 }

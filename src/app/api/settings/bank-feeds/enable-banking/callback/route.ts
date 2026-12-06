@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireEncryption } from "@/lib/auth/require-encryption";
+import { publicOrigin } from "@/lib/external-import/enable-banking-config";
 import {
   completeConsent,
   createDefaultDeps,
@@ -15,7 +16,7 @@ import {
  */
 export async function GET(request: NextRequest) {
   const settings = (result: string) =>
-    NextResponse.redirect(new URL(`/settings/bank-feeds?enable-banking=${result}`, request.nextUrl.origin));
+    NextResponse.redirect(new URL(`/settings/bank-feeds?enable-banking=${result}`, publicOrigin(request.nextUrl.origin)));
 
   // The user cancelled at the bank, or the bank reported an error.
   if (request.nextUrl.searchParams.get("error")) return settings("cancelled");

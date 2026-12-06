@@ -31,6 +31,21 @@ export class EnableBankingApiError extends Error {
 
 type FetchImpl = (input: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * The session lists each account as an object carrying its `uid`. Plain id strings are
+ * accepted too. Anything else is refused here, so a bad id never reaches a later request.
+ */
+function accountIds(raw: unknown[]): string[] {
+  return raw.map((account) => {
+    if (typeof account === "string" && account) return account;
+    if (account && typeof account === "object") {
+      const uid = (account as { uid?: unknown }).uid;
+      if (typeof uid === "string" && uid) return uid;
+    }
+    throw new Error("Enable Banking returned an account without an id.");
+  });
+}
+
 function base64url(input: Buffer | string): string {
   return Buffer.from(input)
     .toString("base64")
@@ -179,7 +194,10 @@ export class EnableBankingClient {
 
   /** POST /sessions: exchange the redirect's `code` for a session. */
   async createSession(code: string): Promise<EnableBankingSession> {
-    return this.request<EnableBankingSession>("POST", "/sessions", { body: { code } });
+    const session = await this.request<{ session_id: string; accounts: unknown[] }>("POST", "/sessions", {
+      body: { code },
+    });
+    return { ...session, accounts: accountIds(session.accounts) };
   }
 
   /** GET /sessions/{id}: the session's status and accounts. */

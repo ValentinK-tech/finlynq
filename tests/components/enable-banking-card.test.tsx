@@ -146,3 +146,86 @@ describe("Enable Banking card", () => {
     expect(window.location.search).toBe("");
   });
 });
+
+describe("Enable Banking operator setup (admin, self-hosted)", () => {
+  type Reply = { ok: boolean; status?: number; body: unknown };
+
+  function stub(routes: Record<string, (init?: RequestInit) => Reply>) {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        const handler = routes[`${method} ${url}`] ?? routes[url];
+        if (!handler) throw new Error(`unexpected fetch ${method} ${url}`);
+        const reply = handler(init);
+        return { ok: reply.ok, status: reply.status ?? (reply.ok ? 200 : 403), json: async () => reply.body };
+      }),
+    );
+    return calls;
+  }
+
+  const idle = () => ({
+    ok: true,
+    body: { success: true, data: { connected: false, needsReconnect: false, accountCount: 0 } },
+  });
+
+  it("is hidden from non-admins", async () => {
+    const calls = stub({
+      [`${BASE}/status`]: idle,
+      [`GET ${BASE}/operator-config`]: () => ({ ok: false, status: 403, body: { success: false, error: "Admin access required." } }),
+    });
+    render(<EnableBankingCard />);
+    await waitFor(() => expect(calls.some((c) => c.url === `${BASE}/operator-config`)).toBe(true));
+    expect(screen.queryByLabelText("Application id")).toBeNull();
+  });
+
+  it("is hidden on a managed install", async () => {
+    stub({
+      [`${BASE}/status`]: idle,
+      [`GET ${BASE}/operator-config`]: () => ({
+        ok: true,
+        body: { success: true, data: { selfHosted: false, source: null, applicationId: null, keyFingerprint: null, updatedAt: null } },
+      }),
+    });
+    render(<EnableBankingCard />);
+    await screen.findByRole("button", { name: /Connect bank/ });
+    expect(screen.queryByLabelText("Application id")).toBeNull();
+  });
+
+  it("saves the trimmed application id and the key once, then clears the key from the form", async () => {
+    const unset = () => ({
+      ok: true,
+      body: { success: true, data: { selfHosted: true, source: null, applicationId: null, keyFingerprint: null, updatedAt: null } },
+    });
+    const saved = () => ({
+      ok: true,
+      body: {
+        success: true,
+        data: { selfHosted: true, source: "database", applicationId: "app-123", keyFingerprint: "abcdef0123", updatedAt: null },
+      },
+    });
+    const calls = stub({
+      [`${BASE}/status`]: idle,
+      [`GET ${BASE}/operator-config`]: unset,
+      [`PUT ${BASE}/operator-config`]: saved,
+    });
+    render(<EnableBankingCard />);
+
+    fireEvent.change(await screen.findByLabelText("Application id"), { target: { value: "  app-123  " } });
+    const key = screen.getByLabelText("Private key (PEM)") as HTMLTextAreaElement;
+    fireEvent.change(key, { target: { value: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    const put = calls.find((c) => c.method === "PUT");
+    expect(put?.body).toEqual({
+      applicationId: "app-123",
+      privateKeyPem: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+    });
+    expect(await screen.findByText(/key fingerprint abcdef0123/)).toBeTruthy();
+    // The form stays for replacing the key, but the typed key is cleared after saving.
+    expect((screen.getByLabelText("Private key (PEM)") as HTMLTextAreaElement).value).toBe("");
+  });
+});

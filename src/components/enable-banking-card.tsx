@@ -88,6 +88,177 @@ function countryName(code: string): string {
   }
 }
 
+interface OperatorStatus {
+  selfHosted: boolean;
+  source: "environment" | "database" | null;
+  applicationId: string | null;
+  keyFingerprint: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Admin-only setup on self-hosted installs. Non-admins and managed installs get a
+ * 403 or selfHosted=false from the status route, and this renders nothing. The
+ * private key is sent once on save and never shown again.
+ */
+function OperatorSetup() {
+  const [status, setStatus] = useState<OperatorStatus | null>(null);
+  const [appId, setAppId] = useState("");
+  const [pem, setPem] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`${BASE}/operator-config`);
+      if (!res.ok) {
+        setStatus(null);
+        return;
+      }
+      const body = await res.json();
+      setStatus(body.data as OperatorStatus);
+    } catch {
+      setStatus(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!status?.selfHosted) return null;
+
+  async function save() {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`${BASE}/operator-config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ applicationId: appId.trim(), privateKeyPem: pem }),
+      });
+      if (!res.ok) {
+        setError(await parseSaveError(res, "Could not save the key"));
+        return;
+      }
+      const body = await res.json();
+      setStatus(body.data as OperatorStatus);
+      setAppId("");
+      setPem("");
+    } catch {
+      setError("Could not save the key");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    setRemoving(true);
+    try {
+      const res = await fetch(`${BASE}/operator-config`, { method: "DELETE" });
+      if (!res.ok) {
+        setError(await parseSaveError(res, "Could not remove the key"));
+        return;
+      }
+      const body = await res.json();
+      setStatus(body.data as OperatorStatus);
+      setConfirmRemove(false);
+    } catch {
+      setError("Could not remove the key");
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <p className="text-sm font-medium">Connection settings (admin)</p>
+      {status.source === "environment" ? (
+        <p className="text-xs text-muted-foreground">
+          Set by the server&apos;s environment variables. The form below is not used while they are set.
+        </p>
+      ) : status.source === "database" ? (
+        <p className="text-xs text-muted-foreground">
+          Application id {status.applicationId} · key fingerprint {status.keyFingerprint}
+          {status.updatedAt ? ` · saved ${formatDateTime(status.updatedAt)}` : ""}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">Not set up yet.</p>
+      )}
+
+      {status.source !== "environment" && (
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <label htmlFor="eb-app-id" className="block text-sm font-medium">
+              Application id
+            </label>
+            <input
+              id="eb-app-id"
+              value={appId}
+              onChange={(e) => setAppId(e.target.value)}
+              disabled={saving}
+              autoComplete="off"
+              className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm font-mono outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="eb-private-key" className="block text-sm font-medium">
+              Private key (PEM)
+            </label>
+            <textarea
+              id="eb-private-key"
+              value={pem}
+              onChange={(e) => setPem(e.target.value)}
+              disabled={saving}
+              rows={5}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="-----BEGIN PRIVATE KEY-----"
+              className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-2 text-xs font-mono outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            />
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex items-center justify-between gap-3">
+            {status.source === "database" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setConfirmRemove(true)}
+              >
+                Remove key
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button size="sm" onClick={save} disabled={saving || !appId.trim() || !pem.trim()}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title="Remove the Enable Banking key"
+        description={
+          <>
+            Remove the stored key? Bank connections stop working until you save a key again. Imported
+            transactions are kept.
+          </>
+        }
+        confirmLabel="Remove"
+        busyLabel="Removing…"
+        busy={removing}
+        onConfirm={remove}
+      />
+    </div>
+  );
+}
+
 export function EnableBankingCard() {
   const [status, setStatus] = useState<EbStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,7 +378,10 @@ export function EnableBankingCard() {
     }
   }
 
-  async function runSync(choices?: Record<string, { mode: "create" } | { mode: "existing"; accountId: number }>) {
+  async function runSync(
+    choices?: Record<string, { mode: "create" } | { mode: "existing"; accountId: number }>,
+    fullHistory = false,
+  ) {
     setSyncing(true);
     setSyncError("");
     setSyncResult(null);
@@ -215,7 +389,7 @@ export function EnableBankingCard() {
       const res = await fetch(`${BASE}/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(choices ? { choices } : {}),
+        body: JSON.stringify({ ...(choices ? { choices } : {}), ...(fullHistory ? { fullHistory: true } : {}) }),
       });
       if (!res.ok) {
         setSyncError(await parseSaveError(res, "Sync failed"));
@@ -312,6 +486,17 @@ export function EnableBankingCard() {
                 {status?.lastSyncAt ? ` · last synced ${formatDateTime(status.lastSyncAt)}` : " · not synced yet"}
               </p>
               <div className="flex items-center gap-2 shrink-0">
+                {!status?.needsReconnect && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => runSync(undefined, true)}
+                    disabled={syncing}
+                    title="Ask the bank for the last 90 days, whatever the last sync was"
+                  >
+                    Load 90 days
+                  </Button>
+                )}
                 {!status?.needsReconnect && (
                   <Button size="sm" onClick={() => runSync()} disabled={syncing}>
                     {syncing ? (
@@ -486,6 +671,7 @@ export function EnableBankingCard() {
             </div>
           </div>
         )}
+        <OperatorSetup />
       </CardContent>
 
       <ConfirmDialog
