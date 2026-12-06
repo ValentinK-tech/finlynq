@@ -5,6 +5,8 @@
  * are the enclosing function wrapper + the shared-state destructure from ctx.
  * Do not reformat or re-logic the handlers.
  */
+import { listAttributes } from "../../src/lib/category-attributes/store";
+import { assignmentsFor, buildAttributeRollup, rollupTotals } from "../../src/lib/category-attributes/tree";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { loadBudgetMonth } from "../../src/lib/budgets/load-month";
 import type { BudgetLine, LinePlan } from "../../src/lib/budgets/month";
@@ -227,6 +229,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       start_date: ymdDate.optional().describe("Start date (YYYY-MM-DD)"),
       end_date: ymdDate.optional().describe("End date (YYYY-MM-DD)"),
       category: z.string().optional().describe("Category name (exact)"),
+      exclude_category_ids: z.array(z.number().int().positive()).max(100).optional().describe("Leave out transactions in these category ids; uncategorized rows stay. Ids from get_categories."),
       tags: z.string().optional().describe("Tag to search for (partial match)"),
       account_id: z.number().int().optional().describe("Filter to transactions in this accounts.id (FK fast-path; useful for dedup against blank-payee bank-imported transfers where text search misses)."),
       portfolio_holding_id: z.number().int().optional().describe("Filter to transactions bound to this portfolio_holdings.id (FK fast-path; cheaper than substring search)"),
@@ -235,7 +238,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       limit: z.number().optional().describe("Max results (default 50)"),
       reportingCurrency: z.string().optional().describe("ISO code; if set, each row gets a reportingAmount converted to this currency. Defaults to user's display currency."),
     },
-    async ({ payee, min_amount, max_amount, start_date, end_date, category, tags, account_id, portfolio_holding_id, external_id, merchant_category_code, limit, reportingCurrency }) => {
+    async ({ payee, min_amount, max_amount, start_date, end_date, category, exclude_category_ids, tags, account_id, portfolio_holding_id, external_id, merchant_category_code, limit, reportingCurrency }) => {
       const lim = limit ?? 50;
       // Push amount/date/category to SQL; payee/tags filter must happen in memory
       // after decryption when the data is encrypted. Fetch a larger window then
@@ -263,6 +266,7 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         LEFT JOIN categories c ON t.category_id = c.id
         WHERE t.user_id = ${userId}
           ${external_id ? sql`AND t.external_id = ${external_id.trim()}` : sql``}
+          ${exclude_category_ids && exclude_category_ids.length > 0 ? sql`AND (t.category_id IS NULL OR t.category_id NOT IN (${sql.join(exclude_category_ids.map((id) => sql`${id}`), sql`, `)}))` : sql``}
           ${merchant_category_code ? sql`AND t.merchant_category_code = ${merchant_category_code}` : sql``}
           ${min_amount !== undefined ? sql`AND t.amount >= ${min_amount}` : sql``}
           ${max_amount !== undefined ? sql`AND t.amount <= ${max_amount}` : sql``}
@@ -518,8 +522,9 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
       start_date: ymdDate.describe("Start date (YYYY-MM-DD)"),
       end_date: ymdDate.describe("End date (YYYY-MM-DD)"),
       reportingCurrency: z.string().optional().describe("ISO code; defaults to user's display currency."),
+      attribute_id: z.number().int().positive().optional().describe("A category attribute id (get_category_attributes): also return the totals rolled up that attribute's tree as `byAttribute` (categories the user hid from it are left out)"),
     },
-    async ({ start_date, end_date, reportingCurrency }) => {
+    async ({ start_date, end_date, reportingCurrency, attribute_id }) => {
       const reporting = await resolveReportingCurrency(db, userId, reportingCurrency);
       // Stream D Phase 4: c.name dropped — read c.name_ct only.
       const rawRows = await q(db, sql`
@@ -555,8 +560,28 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         dek,
       });
       const unrealizedTotals = summarizeUnrealizedPnL(unrealized);
+      // GH #496: the same category totals rolled up one attribute's tree.
+      let byAttribute: unknown = undefined;
+      if (attribute_id != null) {
+        const snap = await listAttributes(userId, dek);
+        const attr = snap.attributes.find((x) => x.id === attribute_id);
+        if (!attr) return err("No category attribute with that id. Call get_category_attributes to list them.");
+        const { byCategory: assigned, hidden } = assignmentsFor(snap.assignments, attr.id);
+        const nodes = buildAttributeRollup(
+          attr.values,
+          assigned,
+          rows.map((r) => ({
+            categoryId: (r as Record<string, unknown>).category_id == null ? null : Number((r as Record<string, unknown>).category_id),
+            name: r.category ?? "",
+            amount: Number(r.total),
+          })),
+          hidden,
+        );
+        byAttribute = { attributeId: attr.id, attribute: attr.name, nodes, totals: rollupTotals(nodes), hiddenCategoryIds: [...hidden] };
+      }
       return dataResponse({
         rows,
+        ...(byAttribute !== undefined ? { byAttribute } : {}),
         reportingCurrency: reporting,
         // FINLYNQ-268 (phase 4, flow axis): the statement's primary money
         // figures are cash-flow income/expense totals (SUM(transactions.amount)
@@ -1591,8 +1616,8 @@ export function registerReadsTools(server: McpServer, ctx: PgToolContext) {
         return dataResponse({
           guides: GUIDE_MODULES.map(guideModuleSummary),
           guides_note: "Workflow guides: finlynq_help(topic=<id>) or get_guidance(module=<id>). get_guidance() with no arguments also lists the user's own notes.",
-          read_tools: ["get_account_balances", "search_transactions", "get_budget_summary", "get_spending_trends", "get_income_statement", "get_net_worth", "get_categories", "get_recurring_transactions", "get_financial_health_score", "get_spending_anomalies", "get_spotlight_items", "get_weekly_recap", "get_cash_flow_forecast", "get_saved_views"],
-          write_tools: ["manage_transactions (op: record | update | delete; record takes one row OR transactions[])", "manage_transfers (op: record | update | delete)", "manage_splits (op: list | add | update | delete | replace)", "manage_budgets (op: set | delete | fill | settings | carryover | rules | add_rule | update_rule | delete_rule | adjust)", "manage_accounts (op: add | update | delete | set_mode)", "manage_goals (op: add | update | delete | list)", "manage_categories (op: create | rename | merge | delete)", "manage_rules (op: create | update | delete | list | reorder)", "manage_subscriptions (op: add | update | delete | list)", "manage_loans (op: add | update | delete | list | post_interest | set_schedule | set_interest | set_payment | reset_schedule)", "manage_fx_overrides (op: set | delete | list)", "apply_rules_to_uncategorized"],
+          read_tools: ["get_account_balances", "search_transactions", "get_budget_summary", "get_spending_trends", "get_income_statement", "get_net_worth", "get_categories", "get_recurring_transactions", "get_financial_health_score", "get_spending_anomalies", "get_spotlight_items", "get_weekly_recap", "get_cash_flow_forecast", "get_saved_views", "get_category_attributes"],
+          write_tools: ["manage_transactions (op: record | update | delete; record takes one row OR transactions[])", "manage_transfers (op: record | update | delete)", "manage_splits (op: list | add | update | delete | replace)", "manage_budgets (op: set | delete | fill | settings | carryover | rules | add_rule | update_rule | delete_rule | adjust)", "manage_accounts (op: add | update | delete | set_mode)", "manage_goals (op: add | update | delete | list)", "manage_categories (op: create | rename | merge | delete)", "manage_category_attributes (op: create_attribute | rename_attribute | delete_attribute | add_value | update_value | delete_value | assign)", "manage_rules (op: create | update | delete | list | reorder)", "manage_subscriptions (op: add | update | delete | list)", "manage_loans (op: add | update | delete | list | post_interest | set_schedule | set_interest | set_payment | reset_schedule)", "manage_fx_overrides (op: set | delete | list)", "apply_rules_to_uncategorized"],
           portfolio_tools: ["get_portfolio_analysis", "get_portfolio_performance", "analyze_holding", "trace_holding_quantity", "get_investment_insights"],
           portfolio_write_tools: ["portfolio_record_entry (entry_type: buy | sell | swap | transfer | income_expense | fx_conversion | deposit | withdrawal)", "manage_holdings (op: add | update | delete)", "manage_lots (op: status | set_mode | list | reassign | rebuild)"],
           reconcile_tools: ["get_reconciliation_summary", "reconcile (op: suggest | accept | unlink | materialize | apply_rules)", "manage_statement_import (op: upload | list | get | list_rows | update_row | link_transfer_pair | approve | send_to_bank_ledger | apply_rules | reject)", "manage_bank_ledger (op: list_anchors | upsert_anchor | find_duplicates | delete_row)"],
