@@ -52,8 +52,10 @@ next-env.d.ts
 # app config (contains encryption salt)
 pf-config.json
 
-# Claude Code worktrees and logs
-.claude/
+# Claude Code: shared agent config under .claude/ is tracked; local state is not
+.claude/worktrees/
+.claude/settings.local.json
+.gortex/
 pf-server.log
 /.next-build/
 /.next-managed/

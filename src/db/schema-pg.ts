@@ -1294,6 +1294,18 @@ export const settings = pgTable(
   (table) => [primaryKey({ columns: [table.key, table.userId] })]
 );
 
+// Enable Banking operator configuration (self-hosted installs only). One row, id = 1.
+// The private key is ciphertext under a key derived from PF_STAGING_KEY. See
+// src/lib/external-import/enable-banking-config.ts and migration 20261204.
+export const enableBankingOperatorConfig = pgTable("enable_banking_operator_config", {
+  id: integer("id").primaryKey(),
+  applicationId: text("application_id").notNull(),
+  privateKeyCipher: text("private_key_cipher").notNull(),
+  keyFingerprint: text("key_fingerprint").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: text("updated_by").notNull(),
+});
+
 // FINLYNQ-84 — transaction rules v2: multi-condition matching + richer actions.
 // Replaces the legacy flat columns (match_field/match_type/match_value +
 // assign_category_id/assign_tags/rename_to) with JSONB conditions + actions.
